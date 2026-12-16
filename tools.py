@@ -64,8 +64,12 @@ class GameYgo(BaseTool):
     description = (
         "游戏王（与真实玩家网络对战，无需 Jev/EDOPro）：查卡/组卡/导入卡组/建房/进房/准备/开始/退房/聊天。"
         "若桥未连接，先 op=install_bridge 自动下载安装并启动真实引擎桥（完成后会通知你），op=bridge_status 查进度。"
+        "【聊天收到房间号】用户在聊天里发来 YGO 房间号/房名（例如「房间号 1234」「房号 xxx，来打牌」「来 233 服 1234 房」）时，"
+        "立刻调用 game_ygo op=join room=<原样房间号/房名>（默认公共服 s1.ygo233.com:233；不确定就留空 server），"
+        "进房后按返回提示立即 op=ready；若返回说明你是房主且双方 ready，则 op=start；"
+        "返回里会带「玩家 / 对手」名字，请把对手是谁告诉用户。"
         "完整流程 op=decks 看卡组 / op=find_cards 按卡名查卡密 → op=build_deck 用 .ydk 文本/文件路径或卡密/卡名组卡 → "
-        "op=host 建房（room 留空自动命名）或 op=join 进房（room 留空随机匹配；默认公共服 s1.ygo233.com:233）→ "
+        "op=host 建房（room 留空自动命名，把房间名发给用户/对手）或 op=join 进房（room 留空随机匹配；默认公共服 s1.ygo233.com:233）→ "
         "op=ready 准备 → 房主 op=start 开始。对局内用 game_ygo_duel。"
     )
     parameters = {
@@ -79,7 +83,7 @@ class GameYgo(BaseTool):
                                "host 建房 / join 进房（空 room=随机匹配）/ set_deck 选卡组 / ready 准备 / "
                                "start 房主开始 / leave 退房 / surrender 投降 / chat 房间聊天",
             },
-            "room": {"type": "string", "description": "host/join 的房间名（host 留空自动命名；join 留空随机匹配；233服可用代号#房名如 M#竞技）"},
+            "room": {"type": "string", "description": "host/join 的房间名。聊天里用户发来的房间号/房名请原样填入（如「1234」「M#竞技」）；host 留空自动命名；join 留空随机匹配"},
             "deck": {"type": "string", "description": "卡组 .ydk 文件名（host/join/set_deck 用）"},
             "name": {"type": "string", "description": "build_deck 的卡组名，如 blackwing；也是 find_cards 的兼容关键词"},
             "server": {"type": "string", "description": "YGOPro 服务器 host:port（留空用配置/默认公共服 s1.ygo233.com:233）"},

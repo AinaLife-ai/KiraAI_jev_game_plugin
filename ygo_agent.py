@@ -332,8 +332,14 @@ async def lifecycle(plugin, event, op: str, **kw) -> str:
         room_name = res.get("room") or room or getattr(adapter, "room", "")
         if not room_name:
             room_name = "随机匹配房"
-        players = res.get("players") or []
-        opponent = res.get("opponent") or getattr(adapter, "opponent", "")
+        snap = await asyncio.to_thread(adapter.get_state)
+        if eng is not None:
+            _stage_after(eng, snap)
+        snap_room = snap.get("room") if isinstance(snap.get("room"), dict) else {}
+        snap_game = snap.get("game") if isinstance(snap.get("game"), dict) else {}
+        players = res.get("players") or snap_room.get("players") or []
+        opponent = (res.get("opponent") or getattr(adapter, "opponent", "")
+                    or snap_game.get("opponent") or "")
         head = ("已创建房间" if op == "host" else "已加入房间") + f" {room_name}"
         details = []
         if res.get("password_protected"):
@@ -342,14 +348,11 @@ async def lifecycle(plugin, event, op: str, **kw) -> str:
             details.append("玩家=" + ",".join(str(p) for p in players))
         if opponent:
             details.append(f"对手={opponent}")
+        elif op == "join":
+            details.append("对手=尚未进房（进房后会通知你）")
         if deck or getattr(adapter, "deck", ""):
             details.append(f"卡组={deck or adapter.deck}")
-        snap = await asyncio.to_thread(adapter.get_state)
-        if eng is not None:
-            _stage_after(eng, snap)
-        actual_server = ""
-        if isinstance(snap.get("room"), dict):
-            actual_server = str(snap["room"].get("server") or "")
+        actual_server = str(snap_room.get("server") or "")
         if actual_server or server or getattr(adapter, "server_url", ""):
             details.append(f"服务器={actual_server or server or adapter.server_url}")
         else:
@@ -381,7 +384,16 @@ async def lifecycle(plugin, event, op: str, **kw) -> str:
             return _fail("开始对局失败", res, adapter) + "\n通常需要：双方都已进房并 ready，且你是房主。"
         if eng is not None:
             eng.set_stage("dueling")
-        snap = res.get("state") if isinstance(res.get("state"), dict) else await asyncio.to_thread(adapter.get_state)
+        snap = res.get("state") if isinstance(res.get("state"), dict) else {}
+        # Give the server a beat to deliver MSG_START / RPS so the returned
+        # briefing is not a stale pre-duel snapshot.
+        if not (snap.get("game") or {}).get("has_duel"):
+            for _ in range(10):
+                await asyncio.sleep(0.15)
+                snap = await asyncio.to_thread(adapter.get_state)
+                g = snap.get("game") or {}
+                if g.get("has_duel") or g.get("decision"):
+                    break
         return "对局已开始！\n" + _brief_state(eng, snap, full=False) + "\n" + NEXT["start"]
 
     if op == "leave":

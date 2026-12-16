@@ -104,7 +104,7 @@ async def test_guidance_and_server_warning():
     tools = {t.name: t for t in build_tools_for("ygo_engine", plugin)}
     try:
         out = await tools["game_ygo"].execute(event, op="host", room="arena", deck="dragon.ydk")
-        check("host warns when no public server configured", "未指定公共服地址" in out, out[:260])
+        check("host defaults to public 233 server", "s1.ygo233.com:233" in out and "未指定公共服地址" not in out, out[:260])
         out = await tools["game_ygo"].execute(event, op="leave")
         out = await tools["game_ygo"].execute(event, op="host", room="arena2", deck="dragon.ydk",
                                               server="public.example:7911")

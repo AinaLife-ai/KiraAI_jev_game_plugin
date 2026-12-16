@@ -65,6 +65,11 @@ foreach ($lic in @("LICENSE", "COPYING", "NOTICE.md")) {
 Log "复制卡组与对话框资源"
 Copy-Item -Recurse -Force (Join-Path $Src "Decks") $Out
 Copy-Item -Recurse -Force (Join-Path $Src "Dialogs") $Out
+$DefDeck = Join-Path $Root "ygo_bridge\default_deck.ydk"
+if (Test-Path $DefDeck) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $Out "Decks") | Out-Null
+    Copy-Item -Force $DefDeck (Join-Path $Out "Decks\AI_BlueEyes.ydk")
+}
 $Cdb = Join-Path $Out "cards.cdb"
 if (-not (Test-Path $Cdb)) {
     Log "下载 cards.cdb（真实卡数据库）"

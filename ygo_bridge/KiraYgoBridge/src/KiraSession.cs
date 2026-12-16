@@ -41,6 +41,15 @@ namespace WindBot.Game.Kira
         private readonly List<string> _chatLog = new List<string>();
         private string _roomInfo = "";
         private string _lastError = "";
+        private int _serverVersionHint = 0;
+        private bool _versionRejected = false;
+        private bool _joinRejected = false;
+        private string _joinError = "";
+
+        public const int DefaultProtocolVersion = 0x1362;          // 233 server PRO_VERSION (2026-12)
+        public const int DefaultClientVersion = 41 | (11 << 16);   // EDOPro 41.0 + core 11.0
+        private int _protocolVersion = DefaultProtocolVersion;
+        public int ProtocolVersion { get => _protocolVersion; set => _protocolVersion = value; }
 
         public KiraSession()
         {
@@ -48,6 +57,23 @@ namespace WindBot.Game.Kira
         }
 
         public string LastError => _lastError;
+
+        public void OnVersionRejected(int version)
+        {
+            if (version <= 0) return;
+            lock (_sync) { _serverVersionHint = version; _versionRejected = true; }
+            Log($"服务器要求客户端版本 0x{version:x4}（当前 0x{_protocolVersion:x4}）");
+        }
+
+        public void OnJoinError(string reason)
+        {
+            lock (_sync)
+            {
+                _joinError = reason ?? "";
+                _joinRejected = true;
+            }
+            Log("进房被拒绝: " + reason);
+        }
 
         public KiraDecision PendingDecision
         {
@@ -101,11 +127,12 @@ namespace WindBot.Game.Kira
                 int[] indices;
                 KiraDecision current;
                 lock (_sync) { indices = _indices; current = _pending; }
+                if (current == null) return fallback();
                 result = current.Apply(indices);
             }
             catch (Exception ex)
             {
-                Log("选项执行失败，回退内置 AI: " + ex.Message);
+                Log("选项执行失败，回退内置 AI: " + ex.ToString().Replace("\n", " | "));
                 lock (_sync) { _pending = null; }
                 return fallback();
             }
@@ -179,7 +206,6 @@ namespace WindBot.Game.Kira
         {
             try
             {
-                Close();
                 string deckPath;
                 var deckResult = ResolveDeck(deck, out deckPath);
                 if (deckResult != null)
@@ -188,7 +214,7 @@ namespace WindBot.Game.Kira
                 int port = 7911;
                 if (!string.IsNullOrWhiteSpace(server))
                 {
-                    var parts = server.Split(':');
+                    var parts = server.Trim().Split(':');
                     host = parts[0];
                     if (parts.Length > 1) int.TryParse(parts[1], out port);
                 }
@@ -199,66 +225,143 @@ namespace WindBot.Game.Kira
                 string roomInfo = cleanRoom;
                 if (!string.IsNullOrEmpty(password))
                     roomInfo = roomInfo + "#" + password;
-                var info = new WindBotInfo
-                {
-                    Name = string.IsNullOrWhiteSpace(name) ? PlayerName : name,
-                    Deck = null,
-                    DeckFile = deckPath,
-                    Host = host,
-                    Port = port,
-                    HostInfo = roomInfo,
-                    Chat = true,
-                };
-                RoomName = cleanRoom;
-                _roomInfo = roomInfo;
                 string serverText = $"{host}:{port}";
-                Server = serverText;
-                DeckName = deck ?? "";
-                PlayerName = info.Name;
-                _ended = false;
-                _duelActive = false;
-                _winner = "";
-                _wantReady = _wantStart = false;
-                _readyAction = _startAction = null;
-                lock (_sync)
-                {
-                    _publicLog.Clear();
-                    _chatLog.Clear();
-                }
-                Client = new GameClient(info);
-                Behavior = Client.Behavior;
-                _thread = new Thread(RunClient) { IsBackground = true };
-                _thread.Start();
-                Log($"连接服务器 {Server} 房间「{cleanRoom}」卡组 {DeckName}");
-                // Wait for the room handshake (or a rejected/closed connection).
-                var deadline = DateTime.UtcNow.AddSeconds(12);
-                bool everConnected = false;
-                while (DateTime.UtcNow < deadline)
-                {
-                    if (Client?.Connection != null && Client.Connection.IsConnected)
-                        everConnected = true;
-                    if (Behavior?.BridgeRoom != null && Behavior.BridgeRoom.Position >= 0)
-                        return Ok(new Dictionary<string, object>
-                        {
-                            ["room"] = RoomName,
-                            ["opponent"] = OpponentName(),
-                            ["players"] = PlayerNames(),
-                            ["password_protected"] = !string.IsNullOrEmpty(password),
-                        });
-                    if (everConnected && (Client?.Connection == null || !Client.Connection.IsConnected))
-                        break;  // server accepted TCP then rejected/closed the room join
-                    Thread.Sleep(150);
-                }
-                if (!everConnected || Client?.Connection == null || !Client.Connection.IsConnected)
+                string playerName = string.IsNullOrWhiteSpace(name) ? PlayerName : name;
+
+                for (int attempt = 0; attempt < 2; attempt++)
                 {
                     Close();
-                    return Err($"连接或进房失败：{serverText} 不可达或服务器拒绝（检查地址/房名/密码/协议版本）");
+                    int proto = _protocolVersion;
+                    lock (_sync)
+                    {
+                        _serverVersionHint = 0;
+                        _versionRejected = false;
+                        _joinRejected = false;
+                        _joinError = "";
+                        _publicLog.Clear();
+                        _chatLog.Clear();
+                    }
+                    RoomName = cleanRoom;
+                    _roomInfo = roomInfo;
+                    Server = serverText;
+                    DeckName = deck ?? "";
+                    PlayerName = playerName;
+                    _ended = false;
+                    _duelActive = false;
+                    _winner = "";
+                    _wantReady = _wantStart = false;
+                    _readyAction = _startAction = null;
+                    var info = new WindBotInfo
+                    {
+                        Name = playerName,
+                        Deck = null,
+                        DeckFile = deckPath,
+                        Host = host,
+                        Port = port,
+                        HostInfo = roomInfo,
+                        Chat = true,
+                        Version = proto,
+                        ClientVersion = DefaultClientVersion,
+                    };
+                    Client = new GameClient(info);
+                    Behavior = null;
+                    var newClient = Client;
+                    _thread = new Thread(() => RunClient(newClient)) { IsBackground = true };
+                    _thread.Start();
+                    Log($"连接服务器 {Server} 房间「{cleanRoom}」卡组 {DeckName}（协议 0x{proto:x4}）");
+                    // Wait for the room handshake (or a rejected/closed connection).
+                    var deadline = DateTime.UtcNow.AddSeconds(12);
+                    bool everConnected = false;
+                    bool seated = false;
+                    DateTime seatedAt = default;
+                    bool retry = false;
+                    while (DateTime.UtcNow < deadline)
+                    {
+                        if (Client?.Connection != null && Client.Connection.IsConnected)
+                            everConnected = true;
+                        var roomState = Behavior?.BridgeRoom;
+                        if (roomState != null && roomState.Position >= 0)
+                        {
+                            if (!seated) { seated = true; seatedAt = DateTime.UtcNow; }
+                            // Wait briefly for HsPlayerEnter packets so players/opponent
+                            // are populated before we report the join result.
+                            if (PlayerNames().Count >= 1 &&
+                                (DateTime.UtcNow - seatedAt).TotalMilliseconds >= 350)
+                            {
+                                return Ok(new Dictionary<string, object>
+                                {
+                                    ["room"] = RoomName,
+                                    ["opponent"] = OpponentName(),
+                                    ["players"] = PlayerNames(),
+                                    ["is_host"] = roomState.IsHost,
+                                    ["password_protected"] = !string.IsNullOrEmpty(password),
+                                    ["protocol_version"] = $"0x{proto:x4}",
+                                });
+                            }
+                        }
+                        int hint;
+                        bool rejected;
+                        string joinErr;
+                        bool joinRejected;
+                        lock (_sync)
+                        {
+                            hint = _serverVersionHint;
+                            rejected = _versionRejected;
+                            joinErr = _joinError;
+                            joinRejected = _joinRejected;
+                        }
+                        if (joinRejected)
+                        {
+                            Close();
+                            return Err(string.IsNullOrEmpty(joinErr) ? "服务器拒绝进入房间" : joinErr);
+                        }
+                        if (rejected)
+                        {
+                            bool canRetry = attempt == 0 && hint > 0 && hint != _protocolVersion;
+                            if (canRetry) _protocolVersion = hint;
+                            Close();
+                            if (canRetry)
+                            {
+                                Log($"自动切换协议版本为 0x{hint:x4} 并重试进房");
+                                retry = true;
+                                break;
+                            }
+                            return Err(hint > 0
+                                ? $"服务器拒绝客户端版本：要求 0x{hint:x4}，当前 0x{_protocolVersion:x4}"
+                                : $"服务器拒绝客户端版本（协议 0x{_protocolVersion:x4}）");
+                        }
+                        if (everConnected && (Client?.Connection == null || !Client.Connection.IsConnected))
+                        {
+                            bool canRetry = attempt == 0 && hint > 0 && hint != _protocolVersion;
+                            if (canRetry) _protocolVersion = hint;
+                            Close();
+                            if (canRetry)
+                            {
+                                Log($"连接断开且服务器提示版本 0x{hint:x4}，重试进房");
+                                retry = true;
+                                break;
+                            }
+                            return Err($"连接或进房失败：{serverText} 不可达或服务器拒绝" +
+                                       $"（检查地址/房名/密码/协议版本 0x{_protocolVersion:x4}）");
+                        }
+                        Thread.Sleep(100);
+                    }
+                    if (retry) continue;
+                    if (seated && Client?.Connection != null && Client.Connection.IsConnected)
+                    {
+                        return Ok(new Dictionary<string, object>
+                        {
+                            ["room"] = RoomName, ["pending"] = "已连接，等待服务器分配座位",
+                            ["opponent"] = OpponentName(), ["players"] = PlayerNames(),
+                            ["protocol_version"] = $"0x{proto:x4}",
+                        });
+                    }
+                    Close();
+                    return Err($"连接或进房失败：{serverText} 超时或服务器拒绝" +
+                               $"（检查地址/房名/密码/协议版本 0x{proto:x4}）");
                 }
-                return Ok(new Dictionary<string, object>
-                {
-                    ["room"] = RoomName, ["pending"] = "已连接，等待服务器分配座位",
-                    ["opponent"] = OpponentName(), ["players"] = PlayerNames(),
-                });
+                Close();
+                return Err($"连接或进房失败：{serverText}（协议版本协商失败）");
             }
             catch (Exception ex)
             {
@@ -267,15 +370,18 @@ namespace WindBot.Game.Kira
             }
         }
 
-        private void RunClient()
+        private void RunClient(GameClient client)
         {
             try
             {
-                Client.Start();
-                while (Client != null && Client.Connection != null && Client.Connection.IsConnected)
+                client.Start();
+                if (ReferenceEquals(Client, client))
+                    Behavior = client.Behavior;
+                while (ReferenceEquals(Client, client) &&
+                       client.Connection != null && client.Connection.IsConnected)
                 {
-                    try { Client.Tick(); }
-                    catch (Exception ex) { Log("数据包处理异常: " + ex.Message); }
+                    try { client.Tick(); }
+                    catch (Exception ex) { Log("数据包处理异常: " + ex.ToString().Replace("\n", " | ")); }
                     Thread.Sleep(15);
                 }
             }
@@ -285,10 +391,13 @@ namespace WindBot.Game.Kira
             }
             finally
             {
-                if (_duelActive)
+                if (ReferenceEquals(Client, client))
                 {
-                    _duelActive = false;
-                    _ended = true;
+                    if (_duelActive)
+                    {
+                        _duelActive = false;
+                        _ended = true;
+                    }
                 }
                 Log("与服务器断开连接");
             }
@@ -322,6 +431,7 @@ namespace WindBot.Game.Kira
             {
                 if (Behavior?.BridgeRoom != null && Behavior.BridgeRoom.Position >= 0)
                 {
+                    Behavior.BridgeRoom.IsReady[Behavior.BridgeRoom.Position] = true;
                     Behavior.BridgeSendReady();
                     Log("已准备");
                     return Ok(new Dictionary<string, object> { ["ready"] = true });
@@ -348,12 +458,23 @@ namespace WindBot.Game.Kira
                 Log("房主开始对局");
                 return Ok(new Dictionary<string, object> { ["started"] = true });
             }
-            var room = Behavior?.BridgeRoom;
-            if (room != null && room.IsHost && room.Players >= 2 && room.IsReady[0] && room.IsReady[1])
+            // Readiness can arrive just after op=ready (the server broadcasts
+            // HS_PLAYER_CHANGE asynchronously). Wait briefly so a host LLM that
+            // calls ready→start back-to-back does not fail on a race.
+            var deadline = DateTime.UtcNow.AddSeconds(2.5);
+            while (DateTime.UtcNow < deadline)
             {
-                Behavior.BridgeSendStart();
-                Log("房主开始对局");
-                return Ok(new Dictionary<string, object> { ["started"] = true });
+                var room = Behavior?.BridgeRoom;
+                if (room != null && room.IsHost && room.Players >= 2 &&
+                    room.IsReady[0] && room.IsReady[1])
+                {
+                    Behavior.BridgeSendStart();
+                    Log("房主开始对局");
+                    return Ok(new Dictionary<string, object> { ["started"] = true });
+                }
+                if (room != null && !room.IsHost && room.Players >= 2)
+                    break;
+                Thread.Sleep(100);
             }
             return Err("现在不能开始：需要双方进房并 ready，且你是房主（可先 state 查看房间状态）");
         }
@@ -690,7 +811,7 @@ namespace WindBot.Game.Kira
 
         public string OpponentName()
         {
-            var room = Behavior?.BridgeRoom;
+            var room = (Behavior ?? Client?.Behavior)?.BridgeRoom;
             if (room == null) return "";
             int pos = room.Position;
             if (pos == 0 && room.Names.Length > 1) return room.Names[1] ?? "";
@@ -772,8 +893,9 @@ namespace WindBot.Game.Kira
 
         public Dictionary<string, object> GetState()
         {
-            var room = Behavior?.BridgeRoom;
-            var duel = Behavior?.BridgeDuel;
+            var behavior = Behavior ?? Client?.Behavior;
+            var room = behavior?.BridgeRoom;
+            var duel = behavior?.BridgeDuel;
             KiraDecision pending;
             string[] publicLogs;
             string[] chatLogs;

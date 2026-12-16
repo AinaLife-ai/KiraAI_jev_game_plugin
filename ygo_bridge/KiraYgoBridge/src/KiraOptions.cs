@@ -203,9 +203,10 @@ namespace WindBot.Game.Kira
         public static KiraDecision RockPaperScissors()
         {
             var d = New("rps", "猜拳决定先后手");
+            // 233 服实测：HandResult 1=石头，2=布，3=剪刀
             d.Options.Add(Opt("select_option", value: 1, desc: "石头"));
-            d.Options.Add(Opt("select_option", value: 2, desc: "剪刀"));
-            d.Options.Add(Opt("select_option", value: 3, desc: "布"));
+            d.Options.Add(Opt("select_option", value: 2, desc: "布"));
+            d.Options.Add(Opt("select_option", value: 3, desc: "剪刀"));
             d.Apply = idx => idx[0] + 1;
             return d;
         }

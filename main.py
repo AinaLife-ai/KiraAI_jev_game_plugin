@@ -133,7 +133,8 @@ class KiraGameAgentPlugin(BasePlugin):
             "ygo_mode": "network",
             "ygo_host": y.get("ygo_host", "127.0.0.1") or "127.0.0.1",
             "ygo_port": int(num(y.get("ygo_port"), 5274, int) or 5274),
-            "ygo_server": y.get("ygo_server", "") or "",
+            # 公共 233 服是配置页默认值；空配置也应落到同一默认，避免误连本机 127.0.0.1:7911
+            "ygo_server": str(y.get("ygo_server", "") or "").strip() or "s1.ygo233.com:233",
             "ygo_password": y.get("ygo_password", "") or "",
             "ygo_deck": y.get("ygo_deck", "") or "",
             "ygo_timeout": num(y.get("ygo_timeout"), 5.0),
@@ -1059,7 +1060,7 @@ class KiraGameAgentPlugin(BasePlugin):
         from .ygo_ops import PHASE_ZH, game_of, options_map
         g = game_of(snap)
         stage = eng.stage()
-        room = snap.get("room") if isinstance(snap, dict) else {}
+        room = (snap.get("room") if isinstance(snap, dict) else {}) or {}
         room_name = (room or {}).get("name") or ""
         players = ",".join(str(p) for p in ((room or {}).get("players") or []))
         has_duel = g.get("has_duel")
@@ -1071,6 +1072,10 @@ class KiraGameAgentPlugin(BasePlugin):
                 bits.append(f"房间={room_name}")
             if players:
                 bits.append(f"玩家[{players}]")
+            if g.get("opponent"):
+                bits.append(f"对手={g['opponent']}")
+            if room.get("is_host") is not None:
+                bits.append("我方=" + ("房主" if room.get("is_host") else "参与者"))
             bits.append("尚未进入对局（流程：game_ygo ready→房主 start；对局操作 game_ygo_duel）")
             return " ".join(bits)
         parts = [f"游戏=游戏王 阶段={stage}"]

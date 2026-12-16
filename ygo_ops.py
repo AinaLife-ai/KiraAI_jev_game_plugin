@@ -374,10 +374,15 @@ def format_duel_state(
         has_duel = bool(g.get("is_duel_active") or "turn" in g or "my_lp" in g)
     stage_name = stage or (snapshot or {}).get("stage", "?") or "?"
     if not has_duel or "my_lp" not in g:
-        lines.append(f"阶段={stage_name} | 尚未进入对局：完成 进房→双方 ready→房主 start 后开始。")
+        if g.get("opponent"):
+            lines.append(f"对手: {g['opponent']}")
+        decision = g.get("decision")
+        if isinstance(decision, dict) and decision.get("kind"):
+            lines.append(f"阶段={stage_name} | 等待你先处理当前决策（对局尚未正式开始）。")
+        else:
+            lines.append(f"阶段={stage_name} | 尚未进入对局：完成 进房→双方 ready→房主 start 后开始。")
         if goal:
             lines.append(f"目标: {goal}")
-        decision = g.get("decision")
         if isinstance(decision, dict) and decision.get("kind"):
             lines.append(f"待你决策[{decision['kind']}]: {decision.get('hint') or ''}")
         opts0 = options_map(g)

@@ -48,10 +48,17 @@ namespace WindBot.Game.Kira
             var session = KiraSession.Current;
             if (session == null || !session.ExternalControl)
             {
+                var room = game?.Behavior?.BridgeRoom;
+                if (room != null && room.Position >= 0) room.IsReady[room.Position] = true;
                 sendReady();
                 return;
             }
-            session.OnReadyGate(sendReady);
+            session.OnReadyGate(() =>
+            {
+                var room = game?.Behavior?.BridgeRoom;
+                if (room != null && room.Position >= 0) room.IsReady[room.Position] = true;
+                sendReady();
+            });
         }
 
         public static void StartGate(GameClient game, Action sendStart)

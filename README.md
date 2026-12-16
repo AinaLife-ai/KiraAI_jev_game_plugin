@@ -95,6 +95,8 @@ Registered 4 hooks ...
 - 或直接让主 LLM 说「玩游戏王」→ 调用 `game_ygo op=install_bridge` 自动克隆 ProjectIgnis/windbot → 应用补丁 → `.NET 8` 编译 → 下载卡库/卡组/对话框 → 自动启动并做健康检查。
 - 默认桥端口 `5274`（`ygo_port`），默认公共服务器 **`s1.ygo233.com:233`**（233 服；也可填 `koishi.momobako.com:7210`、`mygo.superpre.pro:888` 或本机 EDOPro `127.0.0.1:7911`）。
 - 233 服用法：`host` 的 `room` 可写 `M#房名`（比赛模式）、`T#房名`（双打）等房间代码；`join` 的 `room` 留空 = 随机匹配；对手在 EDOPro/YGOMobile/233 客户端填同一服务器与房名即可进房。
+- **233 真实服兼容（1.3.1）**：桥已适配 233 服的 legacy YGOPro 协议（实测 `PRO_VERSION=0x1362`：20 字节 `STOC_JoinGame`、固定长度卡牌查询块、byte 计数/序列、32 位 hint/desc、`MSG_START` duel_rule 等）；若服务器以后升级版本号，桥会从 `ERROR_MSG(VERERROR)` 自动读取服务器版本并重连。233 服上传合法卡组即自动 ready（仍可调 `op=ready`）；本机测试的卡组若含禁止卡会明确返回「卡表被服务器拒绝：卡表限制（禁止卡）：卡名」，换一套卡组即可。安装脚本已把默认卡组替换为实测合法卡组（`AI_DarkMagician` 内容），上游自带的其它卡组以 233 当前卡表为准。
+- **聊天发房间号**：用户在聊天里发房间号/房名后，主 LLM 直接调用 `game_ygo op=join room=<原样房间号>`（默认 `s1.ygo233.com:233`，`room` 参数原样填，不要改写）；工具返回里带 `玩家=... 对手=...`，随后按提示 `op=ready`；若 bot 是房主且双方已 ready 则 `op=start`。`room_update` 通知会在对手进房/双方 ready 时带名字提醒主 LLM。
 - 安装脚本会按插件配置端口写入启动脚本，运行时也可用 `YGO_BRIDGE_PORT` 环境变量覆盖；插件退出时会停止它拉起的桥进程；已手动启动的健康桥会被识别并复用。
 - 桥自带 `--selftest`（32 项：选项→引擎响应一致、决策泵校验、合计校验、卡组校验）。
 

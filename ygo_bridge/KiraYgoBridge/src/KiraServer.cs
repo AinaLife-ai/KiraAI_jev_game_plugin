@@ -28,6 +28,7 @@ namespace KiraYgoBridge
             string asset = AppContext.BaseDirectory;
             string cdb = "";
             int timeout = 110000;
+            int protoVersion = KiraSession.DefaultProtocolVersion;
             for (int i = 0; i < args.Length; i++)
             {
                 string a = args[i];
@@ -40,6 +41,17 @@ namespace KiraYgoBridge
                 else if (a == "--asset") asset = Next();
                 else if (a == "--cdb") cdb = Next();
                 else if (a == "--timeout") int.TryParse(Next(), out timeout);
+                else if (a == "--proto-version")
+                {
+                    string s = Next().Trim();
+                    int v;
+                    if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+                        int.TryParse(s.Substring(2), System.Globalization.NumberStyles.HexNumber,
+                                     System.Globalization.CultureInfo.InvariantCulture, out v);
+                    else
+                        int.TryParse(s, out v);
+                    if (v > 0) protoVersion = v;
+                }
             }
             Program.AssetPath = asset;
             Program.Rand = new Random();
@@ -56,7 +68,7 @@ namespace KiraYgoBridge
                 Logger.WriteErrorLine("[kira] cards.cdb 未找到（卡名/效果将显示为 id）：" + cdb);
                 DecksManager.Init();
             }
-            _session = new KiraSession { DecisionTimeoutMs = timeout };
+            _session = new KiraSession { DecisionTimeoutMs = timeout, ProtocolVersion = protoVersion };
 
             var listener = new HttpListener();
             listener.Prefixes.Add($"http://{bind}:{port}/");

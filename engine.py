@@ -549,11 +549,24 @@ class DecisionEngine:
                     "可 game_ygo op=leave 退房，或 op=host/join 再来一局。")
         elif len(players) > len(old[0]):
             newcomers = [p for p in players if p not in old[0]] or list(players[-1:])
-            text = (f"🎮 对手已进房：{', '.join(newcomers)}。"
-                    "请 game_ygo op=ready 准备；双方就绪后房主 op=start 开局。")
+            room_is_host = bool(room.get("is_host"))
+            all_ready = bool(ready) and len(ready) >= 2 and all(ready.values())
+            if all_ready:
+                if room_is_host:
+                    text = (f"🎮 对手已进房：{', '.join(newcomers)}，双方都已准备。"
+                            "你是房主，用 game_ygo op=start 开局。")
+                else:
+                    text = (f"🎮 对手已进房：{', '.join(newcomers)}，双方都已准备，"
+                            "等待房主用 op=start 开局。")
+            else:
+                text = (f"🎮 对手已进房：{', '.join(newcomers)}。"
+                        "请 game_ygo op=ready 准备；双方就绪后房主 op=start 开局。")
         elif ready_key != old[1]:
             if ready and len(ready) >= 2 and all(ready.values()):
-                text = "🎮 双方都准备好了，房主用 game_ygo op=start 开局。"
+                if room.get("is_host"):
+                    text = "🎮 双方都准备好了，你是房主，用 game_ygo op=start 开局。"
+                else:
+                    text = "🎮 双方都准备好了，等待房主用 op=start 开局（可 game_ygo_duel op=state 看状态）。"
             elif ready:
                 text = "🎮 房间准备状态：" + ", ".join(
                     f"{k}={'已准备' if v else '未准备'}" for k, v in ready.items())

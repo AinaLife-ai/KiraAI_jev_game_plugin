@@ -58,6 +58,11 @@ cp -R bin/Release/net8.0/. "$OUT/"
 LOG "复制卡组与对话框资源"
 cp -R "$SRC/Decks" "$OUT/"
 cp -R "$SRC/Dialogs" "$OUT/"
+# 233 服当前卡表下，上游有些 AI 卡组含禁止卡；用经过实测合法的默认卡组覆盖
+if [ -f "$ROOT/ygo_bridge/default_deck.ydk" ]; then
+  mkdir -p "$OUT/Decks"
+  cp -f "$ROOT/ygo_bridge/default_deck.ydk" "$OUT/Decks/AI_BlueEyes.ydk"
+fi
 if [ ! -f "$OUT/cards.cdb" ]; then
   LOG "下载 cards.cdb（真实卡数据库）"
   if command -v curl >/dev/null 2>&1; then
