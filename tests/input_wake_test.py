@@ -153,6 +153,8 @@ def test_fingerprints():
     check("cell change detected", eng._input_fingerprint(s) != fp)
     s = copy.deepcopy(base); s["player"]["facing"] = "left"
     check("facing change detected", eng._input_fingerprint(s) != fp)
+    s = copy.deepcopy(base); s["player"]["hp_percent"] = 55
+    check("player hp_percent change detected", eng._input_fingerprint(s) != fp)
     s = copy.deepcopy(base); s["world"]["map_id"] = 16
     check("map change detected", eng._input_fingerprint(s) != fp)
     s = copy.deepcopy(base); s["player"]["party_count"] = 2
@@ -429,6 +431,19 @@ async def test_tools_and_notice():
           "#0" in text and "通常召唤" in text and "进入战斗阶段" in text, text[:400])
     check("ygo notice tells the bot it can chain in the same turn",
           "连续 op=act" in text and "op=chain" in text, text[-240:])
+
+    # malformed snapshots must not crash the compact summary / YGO summary
+    for i, bad in enumerate((None, {}, {"player": "x", "battle": {"active": True, "player": 3}},
+                             {"player": {"cell": {"x": 1}}, "world": "bad", "dialog": 123},
+                             {"menu": "str", "game": "oops"})):
+        ok = True
+        try:
+            plugin._compact_summary(eng, bad or {})
+            plugin._compact_summary(yeng, bad or {})
+        except Exception as e:  # noqa: BLE001
+            ok = False
+            print("    compact malformed:", i, repr(bad), e)
+        check(f"compact summary tolerates malformed #{i}", ok)
 
     await plugin.terminate()
 

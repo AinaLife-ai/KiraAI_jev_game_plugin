@@ -494,7 +494,7 @@ class DecisionEngine:
             bool(snapshot.get("dialog_active")), dialog_key,
             battle_active, battle_key,
             menu_key,
-            p.get("cell"), p.get("facing"),
+            p.get("cell"), p.get("facing"), p.get("hp_percent"),
             w.get("map_id"), party_count, party,
         ))
 
