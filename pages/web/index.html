@@ -37,11 +37,97 @@
   .chk input { width:auto; }
   hr { border:none; border-top:1px solid var(--border); margin:14px 0; }
   small { color:var(--dim); font-size:12px; display:block; margin-top:6px; }
+  /* ---- live game view ---- */
+  .live-wrap { display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); gap:16px; align-items:start; margin-bottom:16px; }
+  @media (max-width:900px) { .live-wrap { grid-template-columns:1fr; } }
+  .live-panel { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:16px; min-width:0; }
+  .live-panel h2 { font-size:14px; color:var(--acc); margin-bottom:8px; text-transform:uppercase; letter-spacing:.04em; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
+  .live-screen { position:relative; background:#0a0d11; border:1px solid var(--border); border-radius:8px; overflow:hidden; min-height:160px; display:flex; align-items:center; justify-content:center; }
+  .live-screen img { display:block; width:100%; height:auto; max-height:520px; object-fit:contain; image-rendering:pixelated; }
+  .live-screen.ygo img { image-rendering:auto; }
+  .live-screen .placeholder { color:var(--dim); font-size:12px; padding:28px 14px; text-align:center; line-height:1.7; }
+  .live-meta { color:var(--dim); font-size:12px; margin-top:8px; display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  .pad { margin-top:12px; }
+  .pad-row { display:flex; gap:8px; justify-content:center; margin-top:8px; flex-wrap:wrap; }
+  .pad button { min-width:58px; min-height:40px; padding:8px 10px; font-size:13px; border-radius:8px; background:#232c38; border:1px solid var(--border); color:var(--fg); touch-action:none; user-select:none; -webkit-user-select:none; }
+  @media (max-width:480px) {
+    .pad button { min-width:0; padding:8px 6px; font-size:12px; }
+    .pad button.wide { min-width:0; flex:1 1 0; }
+    .pad-row { gap:6px; }
+  }
+  .pad button:hover { filter:none; background:#2c3848; }
+  .pad button:active, .pad button.down { background:var(--acc); color:#fff; }
+  .pad button.wide { min-width:96px; }
+  .pad button.ab { background:#3a2a48; border-color:#5b3f73; }
+  .pad button.ab:active, .pad button.ab.down { background:#8b5cf6; }
+  .pad-label { color:var(--dim); font-size:11px; text-align:center; margin-top:4px; }
+  .ygo-actions { margin-top:10px; display:flex; flex-wrap:wrap; gap:6px; }
+  .ygo-actions button { padding:6px 10px; font-size:12px; border-radius:6px; background:#232c38; border:1px solid var(--border); color:var(--fg); }
+  .ygo-actions button:hover { background:#2c3848; }
+  .ygo-actions button.primary { background:var(--acc); color:#fff; border-color:var(--acc); }
+  .live-tools { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .live-tools button { padding:5px 10px; font-size:12px; }
+  .live-tools label { display:flex; align-items:center; gap:4px; margin:0; font-size:12px; }
+  .live-tools input[type=checkbox] { width:auto; }
 </style>
 </head>
 <body>
 <h1>🎮 游戏 Agent</h1>
 <div class="sub">KiraAI 游戏插件 · 默认主 LLM 手动驱动 · 可选 Jev/laya 自动决策 · 零 VLM</div>
+
+<div id="live_wrap" class="live-wrap">
+  <!-- GBA live screen + on-screen buttons -->
+  <div class="live-panel" id="gba_panel">
+    <h2><span>🎮 GBA 实时画面（宝可梦 绿宝石）</span>
+      <span class="live-tools">
+        <span id="gba_pill" class="pill dim">未连接</span>
+        <button class="ghost" onclick="gbaRefresh(true)">刷新</button>
+        <button class="ghost" onclick="gbaShot()">截图</button>
+      </span>
+    </h2>
+    <div class="live-screen" id="gba_screen">
+      <div class="placeholder">启动宝可梦绿宝石引擎后，这里会显示实时画面。<br>下方按钮可直接操作模拟器（与 bot 共用同一实例）。</div>
+    </div>
+    <div class="live-meta">
+      <span id="gba_meta">—</span>
+    </div>
+    <div class="pad" id="gba_pad">
+      <div class="pad-row">
+        <button data-key="l" class="wide">◀</button>
+        <button data-key="up">▲</button>
+        <button data-key="r" class="wide">▶</button>
+      </div>
+      <div class="pad-row">
+        <button data-key="down">▼</button>
+      </div>
+      <div class="pad-row" style="margin-top:12px">
+        <button data-key="a" class="ab wide">A</button>
+        <button data-key="b" class="ab wide">B</button>
+        <button data-key="start" class="wide">START</button>
+        <button data-key="select" class="wide">SELECT</button>
+      </div>
+      <div class="pad-label">方向键移动 · A=确认/对话 · B=取消/跑步 · 长按方向键可连续行走</div>
+    </div>
+  </div>
+
+  <!-- YGO live board + action buttons -->
+  <div class="live-panel" id="ygo_panel">
+    <h2><span>🃏 游戏王 实时棋盘</span>
+      <span class="live-tools">
+        <span id="ygo_pill" class="pill dim">未连接</span>
+        <button class="ghost" onclick="ygoRefresh(true)">刷新</button>
+        <button class="ghost" onclick="ygoShot()">截图</button>
+      </span>
+    </h2>
+    <div class="live-screen ygo" id="ygo_screen">
+      <div class="placeholder">游戏王对局开始后，这里会显示棋盘、手牌与合法选项。<br>点击下方按钮可让 bot 直接执行对应选项。</div>
+    </div>
+    <div class="live-meta">
+      <span id="ygo_meta">—</span>
+    </div>
+    <div class="ygo-actions" id="ygo_actions"></div>
+  </div>
+</div>
 
 <div class="grid">
   <!-- status -->
@@ -154,6 +240,14 @@
       <div style="flex:1"><label>主 LLM 手动提醒间隔 (s，0=关)</label><input type="number" id="manual_prompt_interval" step="0.5" min="0"></div>
       <div style="flex:1"><label class="row" style="align-items:center;margin-top:24px"><input type="checkbox" id="auto_reconnect" style="width:auto"> 自动重连</label></div>
     </div>
+    <hr>
+    <label class="row" style="align-items:center"><input type="checkbox" id="mgba_window" style="width:auto"> 显示 mGBA 模拟器窗口（非无头；需 SDL2，开启后重启引擎生效）</label>
+    <div class="row">
+      <div style="flex:1"><label>GBA 窗口缩放</label><input type="number" id="mgba_window_scale" min="1" max="8" step="1"></div>
+      <div style="flex:1"><label>实时画面帧率 (fps)</label><input type="number" id="live_fps" min="0.5" max="15" step="0.5"></div>
+    </div>
+    <label class="row" style="align-items:center"><input type="checkbox" id="live_view" style="width:auto"> 启用 WebUI 实时画面面板（GBA 画面+按钮 / 游戏王棋盘）</label>
+    <small>无头模式下也能在 WebUI 实时看到画面并用按钮操作；开启窗口模式会额外在桌面弹出 SDL2 窗口。</small>
     <label>停止关键词（每行一个，默认只有"停止玩宝可梦"）</label>
     <textarea id="stop_keywords" style="min-height:50px" placeholder="停止玩宝可梦"></textarea>
     <label>停止白名单（用户 ID，每行一个，空=所有人可说）</label>
@@ -219,6 +313,7 @@
     <label>征询文案模板（{stage}/{summary} 占位）</label>
     <textarea id="ask_templates" style="min-height:70px"></textarea>
     <label class="row" style="align-items:center"><input type="checkbox" id="notify_enabled" style="width:auto"> 主动播报游戏事件</label>
+    <label class="row" style="align-items:center"><input type="checkbox" id="notify_screenshot" style="width:auto"> 播报时附带游戏截图（GBA 截图 / 游戏王棋盘）</label>
     <label>播报会话（每行一个 sid，如 qq:gm:12345）</label>
     <textarea id="notify_sids" style="min-height:60px"></textarea>
     <div class="row">
@@ -233,8 +328,17 @@ const API = "/api/plugin/KiraAI_jev_game_plugin";
 
 async function j(method, path, body) {
   const opt = { method, headers: { "Content-Type": "application/json" } };
-  if (body !== undefined) opt.body = JSON.stringify(body);
-  const r = await fetch(API + path, opt);
+  let url = API + path;
+  if (body !== undefined) {
+    if (method === "GET") {
+      const qs = new URLSearchParams();
+      Object.entries(body || {}).forEach(([k, v]) => { if (v !== undefined && v !== null) qs.append(k, v); });
+      if (qs.toString()) url += "?" + qs.toString();
+    } else {
+      opt.body = JSON.stringify(body);
+    }
+  }
+  const r = await fetch(url, opt);
   return r.json();
 }
 
@@ -348,6 +452,10 @@ async function loadConfig() {
     el("game_version").value = br.game_version || "firered";
     el("manual_prompt_interval").value = br.manual_prompt_interval ?? 3.0;
     el("auto_reconnect").checked = br.auto_reconnect !== false;
+    el("mgba_window").checked = !!br.mgba_window;
+    el("mgba_window_scale").value = br.mgba_window_scale ?? 2;
+    el("live_fps").value = br.live_fps ?? 4.0;
+    el("live_view").checked = br.live_view !== false;
     el("stop_keywords").value = (br.stop_keywords || ["停止玩宝可梦"]).join("\n");
     el("stop_whitelist").value = (br.stop_whitelist || []).join("\n");
     el("tool_granularity").value = br.tool_granularity || "merged";
@@ -356,6 +464,7 @@ async function loadConfig() {
     el("enabled_stages").value = JSON.stringify(st.enabled_stages || {}, null, 2);
     el("ask_templates").value = st.ask_templates || "";
     el("notify_enabled").checked = n.notify_enabled !== false;
+    el("notify_screenshot").checked = !!n.notify_screenshot;
     el("notify_sids").value = (n.notify_sids || []).join("\n");
     el("notify_min_interval").value = n.notify_min_interval ?? 30;
   } catch (e) { console.error(e); }
@@ -451,6 +560,10 @@ function saveBridge() {
       game_version: el("game_version").value,
       manual_prompt_interval: Math.max(0, numOr("manual_prompt_interval", 3.0)),
       auto_reconnect: el("auto_reconnect").checked,
+      mgba_window: el("mgba_window").checked,
+      mgba_window_scale: Math.max(1, Math.min(8, intOr("mgba_window_scale", 2))),
+      live_view: el("live_view").checked,
+      live_fps: Math.max(0.5, Math.min(15, numOr("live_fps", 4.0))),
     },
   }));
 }
@@ -476,6 +589,7 @@ function savePlaybook() {
     section_notify: {
       ...c.section_notify,
       notify_enabled: el("notify_enabled").checked,
+      notify_screenshot: el("notify_screenshot").checked,
       notify_sids: el("notify_sids").value.split("\n").map(s => s.trim()).filter(Boolean),
       notify_min_interval: numOr("notify_min_interval", 30),
     },
@@ -540,8 +654,245 @@ async function refreshYgoBridge() {
     el("ygo_bridge_status").textContent = head + (s.error ? "错误:" + s.error + "\n" : "") + (s.log || []).join("\n");
   } catch (e) { }
 }
-loadConfig(); loadStatus(); refreshYgoBridge();
+// ---- live view (GBA screen + YGO board) ------------------------------------
+const LIVE = { gbaTimer: null, ygoTimer: null, gbaFps: 4, gbaBusy: false, ygoBusy: false, gbaHold: null, lastGbaFrame: 0 };
+let LIVE_CFG = { enabled: true, fps: 4 };
+
+function liveEnabled() { return LIVE_CFG.enabled !== false; }
+
+async function liveInfo() {
+  try {
+    const d = await j("GET", "/live/info");
+    LIVE_CFG.enabled = d.enabled !== false;
+    LIVE_CFG.fps = d.fps || 4;
+    LIVE.gbaFps = Math.max(0.5, Math.min(15, LIVE_CFG.fps || 4));
+    if (!LIVE_CFG.enabled) {
+      el("live_wrap").style.display = "none";
+      return;
+    }
+    el("live_wrap").style.display = "";
+    if (d.gba && d.gba.available) {
+      el("gba_pill").textContent = "运行中";
+      el("gba_pill").className = "pill ok";
+    } else {
+      el("gba_pill").textContent = "未启动";
+      el("gba_pill").className = "pill dim";
+    }
+    if (d.ygo && d.ygo.available) {
+      el("ygo_pill").textContent = d.ygo.stage || "已连接";
+      el("ygo_pill").className = "pill ok";
+    } else {
+      el("ygo_pill").textContent = "未启动";
+      el("ygo_pill").className = "pill dim";
+    }
+    scheduleLive();
+  } catch (e) { /* keep previous timers */ }
+}
+
+function scheduleLive() {
+  clearInterval(LIVE.gbaTimer); clearInterval(LIVE.ygoTimer);
+  if (!liveEnabled()) return;
+  LIVE.gbaTimer = setInterval(() => gbaRefresh(false), Math.round(1000 / LIVE.gbaFps));
+  LIVE.ygoTimer = setInterval(() => ygoRefresh(false), 1500);
+  gbaRefresh(true); ygoRefresh(true);
+}
+
+function showGbaPlaceholder(msg) {
+  const box = el("gba_screen");
+  if (!box.querySelector("img")) {
+    box.innerHTML = '<div class="placeholder">' + esc(msg || "启动宝可梦绿宝石引擎后，这里会显示实时画面。") + "</div>";
+  }
+}
+
+async function gbaRefresh(force) {
+  if (!liveEnabled()) return;
+  if (LIVE.gbaBusy) return;
+  LIVE.gbaBusy = true;
+  try {
+    const r = await j("GET", "/live/gba", { scale: 2 });
+    if (!r.ok || !r.image) {
+      if (force) showGbaPlaceholder(r.error || "mGBA 尚未启动（先在对话里让 bot 开始玩宝可梦，或点下方重连）");
+      el("gba_pill").textContent = "未启动";
+      el("gba_pill").className = "pill dim";
+      return;
+    }
+    const box = el("gba_screen");
+    let img = box.querySelector("img");
+    if (!img) { box.innerHTML = ""; img = document.createElement("img"); box.appendChild(img); }
+    img.src = "data:image/png;base64," + r.image;
+    img.alt = "GBA 实时画面";
+    el("gba_pill").textContent = "运行中";
+    el("gba_pill").className = "pill ok";
+    el("gba_meta").textContent = `帧 ${r.frame ?? "?"} · ${r.width}×${r.height} · 缩放 ${r.scale || 2} · 窗口模式 ${r.window ? "开" : "关"} · 会话 ${r.engine || "-"}`;
+    LIVE.lastGbaFrame = Date.now();
+  } catch (e) {
+    if (force) showGbaPlaceholder("读取画面失败: " + e);
+  } finally {
+    LIVE.gbaBusy = false;
+  }
+}
+
+async function gbaKey(key, holdMs) {
+  try {
+    const body = { key, hold_ms: holdMs || 90 };
+    const r = await j("POST", "/live/gba/key", body);
+    if (!r.ok) el("gba_meta").textContent = "按键失败: " + (r.error || JSON.stringify(r));
+  } catch (e) { el("gba_meta").textContent = "按键失败: " + e; }
+  gbaRefresh(true);
+}
+
+// On-screen D-pad: press-and-hold repeats the key for smooth walking.
+function bindGbaPad() {
+  const pad = el("gba_pad");
+  if (!pad) return;
+  pad.querySelectorAll("button[data-key]").forEach(btn => {
+    const key = btn.dataset.key;
+    const isDir = ["up", "down", "left", "right", "l", "r"].includes(key);
+    const start = (ev) => {
+      ev.preventDefault();
+      btn.classList.add("down");
+      const mapped = key === "l" ? "left" : (key === "r" ? "right" : key);
+      gbaKey(mapped, isDir ? 260 : 90);
+      if (isDir) {
+        clearInterval(LIVE.gbaHold);
+        LIVE.gbaHold = setInterval(() => gbaKey(mapped, 220), 240);
+      }
+    };
+    const stop = (ev) => {
+      if (ev) ev.preventDefault();
+      btn.classList.remove("down");
+      if (LIVE.gbaHold) { clearInterval(LIVE.gbaHold); LIVE.gbaHold = null; }
+    };
+    btn.addEventListener("pointerdown", start);
+    btn.addEventListener("pointerup", stop);
+    btn.addEventListener("pointerleave", stop);
+    btn.addEventListener("pointercancel", stop);
+    btn.addEventListener("contextmenu", e => e.preventDefault());
+  });
+  // Keyboard support when focus is inside the panel.
+  document.addEventListener("keydown", (ev) => {
+    if (!liveEnabled()) return;
+    const tag = (ev.target && ev.target.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select") return;
+    const map = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right",
+                  z: "a", Z: "a", x: "b", X: "b", Enter: "start", Shift: "select" };
+    const k = map[ev.key];
+    if (k) { ev.preventDefault(); gbaKey(k, 90); }
+  });
+}
+
+async function gbaShot() {
+  try {
+    const r = await j("POST", "/live/gba/shot", {});
+    el("gba_meta").textContent = r.ok ? ("已保存截图: " + (r.path || "ok")) : ("截图失败: " + (r.error || ""));
+  } catch (e) { el("gba_meta").textContent = "截图失败: " + e; }
+}
+
+function showYgoPlaceholder(msg) {
+  const box = el("ygo_screen");
+  if (!box.querySelector("img")) {
+    box.innerHTML = '<div class="placeholder">' + esc(msg || "游戏王对局开始后，这里会显示棋盘与合法选项。") + "</div>";
+  }
+  el("ygo_actions").innerHTML = "";
+}
+
+async function ygoRefresh(force) {
+  if (!liveEnabled() || LIVE.ygoBusy) return;
+  LIVE.ygoBusy = true;
+  try {
+    const r = await j("GET", "/live/ygo");
+    if (!r.ok || !r.image) {
+      if (force) showYgoPlaceholder(r.error || "游戏王桥未启动");
+      el("ygo_pill").textContent = "未启动";
+      el("ygo_pill").className = "pill dim";
+      return;
+    }
+    const box = el("ygo_screen");
+    let img = box.querySelector("img");
+    if (!img) { box.innerHTML = ""; img = document.createElement("img"); box.appendChild(img); }
+    img.src = "data:image/png;base64," + r.image;
+    img.alt = "游戏王实时棋盘";
+    el("ygo_pill").textContent = r.stage || "对局中";
+    el("ygo_pill").className = "pill ok";
+    el("ygo_meta").textContent = `房间 ${r.room || "-"} · 回合 ${r.turn ?? "-"} · 阶段 ${r.phase || "-"} · 我方 LP ${r.my_lp ?? "-"} / 对方 LP ${r.op_lp ?? "-"} · 选项 ${r.options ?? 0}`;
+    YGO_MULTI = r.multi || null;
+    renderYgoActions(r.actions || []);
+  } catch (e) {
+    if (force) showYgoPlaceholder("读取棋盘失败: " + e);
+  } finally {
+    LIVE.ygoBusy = false;
+  }
+}
+
+let YGO_MULTI = null;
+function renderYgoActions(actions) {
+  const box = el("ygo_actions");
+  const multiInfo = YGO_MULTI;
+  if (!actions.length && !multiInfo) { box.innerHTML = ""; box.dataset.sig = ""; return; }
+  let html = "";
+  if (multiInfo) {
+    html += `<div style="width:100%;color:var(--warn);font-size:12px">多选决策：需选 ${multiInfo.min ?? 1}~${multiInfo.max ?? "?"} 项，点选后提交</div>`;
+    html += actions.map(a => {
+      const val = String(a.option ?? "");
+      return `<button data-multi="${esc(val)}">${esc(a.label || ("选项 " + val))}</button>`;
+    }).join("");
+    html += `<button class="primary" data-submit="1" disabled>提交所选</button>`;
+  } else {
+    html = actions.map(a => {
+      const val = String(a.option ?? "");
+      return `<button class="${a.primary ? "primary" : ""}" data-opt="${esc(val)}">${esc(a.label || ("选项 " + val))}</button>`;
+    }).join("");
+  }
+  if (box.dataset.sig === html) return;
+  box.dataset.sig = html;
+  box.innerHTML = html;
+  const selected = new Set();
+  box.querySelectorAll("button[data-multi]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const v = btn.dataset.multi;
+      if (selected.has(v)) { selected.delete(v); btn.classList.remove("primary"); }
+      else { selected.add(v); btn.classList.add("primary"); }
+      const sub = box.querySelector("button[data-submit]");
+      if (sub) sub.disabled = selected.size === 0;
+    });
+  });
+  box.querySelectorAll("button[data-opt]").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const opt = btn.dataset.opt;
+      btn.disabled = true;
+      try {
+        const r = await j("POST", "/live/ygo/act", { option: opt });
+        if (!r.ok) el("ygo_meta").textContent = "操作失败: " + (r.error || JSON.stringify(r));
+      } catch (e) { el("ygo_meta").textContent = "操作失败: " + e; }
+      btn.disabled = false;
+      ygoRefresh(true);
+    });
+  });
+  const sub = box.querySelector("button[data-submit]");
+  if (sub) {
+    sub.addEventListener("click", async () => {
+      const opts = [...selected];
+      if (!opts.length) return;
+      sub.disabled = true;
+      try {
+        const r = await j("POST", "/live/ygo/act", { options: opts });
+        if (!r.ok) el("ygo_meta").textContent = "操作失败: " + (r.error || JSON.stringify(r));
+      } catch (e) { el("ygo_meta").textContent = "操作失败: " + e; }
+      ygoRefresh(true);
+    });
+  }
+}
+
+async function ygoShot() {
+  try {
+    const r = await j("POST", "/live/ygo/shot", {});
+    el("ygo_meta").textContent = r.ok ? ("已保存截图: " + (r.path || "ok")) : ("截图失败: " + (r.error || ""));
+  } catch (e) { el("ygo_meta").textContent = "截图失败: " + e; }
+}
+
+loadConfig(); loadStatus(); refreshYgoBridge(); bindGbaPad(); liveInfo();
 setInterval(() => { loadStatus(); refreshYgoBridge(); }, 5000);
+setInterval(() => { if (liveEnabled()) liveInfo(); }, 15000);
 </script>
 </body>
 </html>

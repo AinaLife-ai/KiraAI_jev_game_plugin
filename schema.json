@@ -254,6 +254,30 @@
                     "sapphire"
                 ],
                 "hint": "mGBA 状态地址版本（默认 emerald；vanilla BPEE 地址）"
+            },
+            "mgba_window": {
+                "type": "switch",
+                "name": "显示 mGBA 模拟器窗口（非无头）",
+                "default": false,
+                "hint": "开启后 helper 以 SDL2 窗口运行（需 sdl2-dev，插件自动编译 mgba_bridge_sdl）；关闭=无头。重启引擎生效；WebUI 实时画面始终可用"
+            },
+            "mgba_window_scale": {
+                "type": "integer",
+                "name": "mGBA 窗口缩放倍数",
+                "default": 2,
+                "hint": "窗口模式下画面放大倍数（1-8）"
+            },
+            "live_view": {
+                "type": "switch",
+                "name": "WebUI 实时画面面板",
+                "default": true,
+                "hint": "配置页顶部显示 GBA 实时画面+屏幕按键 / 游戏王实时棋盘+合法选项按钮"
+            },
+            "live_fps": {
+                "type": "float",
+                "name": "实时画面刷新帧率",
+                "default": 4.0,
+                "hint": "WebUI 实时画面每秒取帧次数（0.5-15）"
             }
         }
     },
@@ -384,6 +408,12 @@
                 "name": "最短播报间隔 (秒)",
                 "default": 30.0,
                 "hint": "防止刷屏：同类事件至少间隔这么久才再播"
+            },
+            "notify_screenshot": {
+                "type": "switch",
+                "name": "播报时附带游戏截图",
+                "default": false,
+                "hint": "轮到主 LLM 决策/目标完成时，播报消息附带当前画面（GBA 截图 / 游戏王棋盘）"
             }
         }
     }

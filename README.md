@@ -3,11 +3,12 @@
 让 KiraAI 真实游玩的游戏插件：**默认主 LLM 通过工具手动游玩**（零额外模型调用、速度最快、token 最省、语义信息最完整，关键判断全部由主 LLM 完成）；需要时可显式开启 **Jev / laya 自动决策**（默认关闭，插件**不会自动下载/安装 laya**）。
 
 - **游戏王（YGO）**：一键安装真实引擎桥（ProjectIgnis/windbot + .NET 8）→ 查卡/组卡/导入 `.ydk` → 建房/进房/随机匹配 → 与真人玩家 PvP 完整对局（含响应窗口、连锁、多选祭品/素材/凑和、公共对局日志与聊天）。
-- **宝可梦 绿宝石（GBA）**：内置无头 libmgba helper（自动编译/启动）真实运行绿宝石 ROM；直接解析 Gen3 RAM（地图/坐标/碰撞/传送点/队伍/招式/PP/战斗/inBattle/背包/金钱）与**中文汉化字符表**（对话文本从内存直读，不用 OCR），主 LLM 手动完整游玩。
+- **宝可梦 绿宝石（GBA）**：内置 libmgba helper（自动编译/启动）真实运行绿宝石 ROM（默认无头，可开启 SDL2 窗口显示模拟器画面）；直接解析 Gen3 RAM（地图/坐标/碰撞/传送点/队伍/招式/PP/战斗/inBattle/背包/金钱）与**中文汉化字符表**（对话文本从内存直读，不用 OCR），主 LLM 手动完整游玩；WebUI 可实时看画面并用屏幕按键操作。
+- **实时画面 + 截图**：WebUI 顶部「实时画面」面板显示 GBA 画面/游戏王棋盘（含合法选项按钮，可直接点选执行）；主 LLM 可在查看状态时顺便截图发到聊天，或让播报附带截图。
 - **零 VLM**：状态全部来自模拟器内存 / 真实引擎 / 游戏 mod；代码执行动作。
 - 可选：泰拉瑞亚（TerraBlind HTTP）、通用 HTTP 桥；旧 PyBoy Gen1 适配器仅保留兼容，不再默认启用。
 
-> 版本 1.4.0：仓库根目录即插件根（符合 KiraAI v3.5.1 安装器布局）；真实 233 服兼容、卡组管理/禁卡表自动检测、宝可梦绿宝石 GBA 真实可玩（RAM + 汉化字符表直读）与全链路复检均已完成，详见文末折叠的「更新日志」。
+> 版本 1.5.0：新增 **WebUI 实时画面面板**（GBA 实时画面 + 屏幕按键 / 游戏王实时棋盘 + 合法选项按钮）、**主 LLM 可选截图发送**（`game_inspect(..., screenshot=true)` / `game_ygo_duel op=state screenshot=true` / 播报附带截图）与 **mGBA 可选 SDL2 窗口模式（非无头）**；其余见文末折叠的「更新日志」。
 
 ---
 
@@ -57,6 +58,19 @@ Registered 4 hooks ...
 - **缓存友好**：搭车注入是 `persist=False` 的独立 `chat_env` Prompt，不改共享提示词；框架会把动态块搬到最新用户消息旁，系统前缀稳定可缓存。
 - **被拒 / 非法动作如实报错**，不会假装成功。
 - 被打断/房间事件/需要决策会通知到发起会话，唤醒主 LLM 继续（`need_input` 在决策指纹变化时立即触发；相同指纹 30 秒后最多重提醒一次；房间事件按内容去重，不会被同类限流吞掉）。
+
+## 实时画面与截图（v1.5.0）
+
+- **WebUI 实时画面面板**（配置页顶部）：
+  - **GBA 实时画面**：从运行中的 mGBA helper 取帧（默认 4 fps，可在「游戏桥 → 实时画面帧率」调整），下方提供方向键 / A / B / START / SELECT 屏幕按钮（支持按住连走、键盘方向键/Z/X/Enter/Shift），与 bot 共用同一模拟器实例。
+  - **游戏王实时棋盘**：按当前对局快照渲染（手牌/场上/墓地/除外/LP/回合/阶段/公开日志），并列出合法选项按钮——单选直接点，多选勾选后「提交所选」；点击即执行（与 `game_ygo_duel op=act` 同一校验）。
+  - 面板可关闭：配置页取消勾选「启用 WebUI 实时画面面板」（`live_view`）。
+- **mGBA 窗口模式（非无头）**：配置页勾选「显示 mGBA 模拟器窗口」（`mgba_window`，可设缩放 `mgba_window_scale`），引擎重启后 helper 以 SDL2 窗口运行；需要本机有 `sdl2-dev`（Alpine 会自动 `apk add sdl2-dev` 并编译 `mgba_bridge_sdl`）。不开启时用无头版 `mgba_bridge`（无 SDL 依赖）。
+- **主 LLM 截图发送**：
+  - `game_inspect(scope="state", screenshot=true)`：查状态的同时把当前画面（GBA 截图 / 游戏王棋盘）作为图片消息发到当前会话；返回文本会注明「已截图发送」。
+  - `game_ygo_duel(op="state", screenshot=true)`：同样附带棋盘截图。
+  - 配置页「播报时附带游戏截图」（`notify_screenshot`）：轮到决策/目标完成的播报自动附带一张截图（懒生成，被限流丢弃的播报不会截图）。
+  - 截图保存在插件数据目录 `shots/shot_*.png`（自动保留最近 40 张）；棋盘渲染用 Pillow + 系统中文字体（找不到中文字体时自动回落英文标签）。
 
 ## 可选：Jev / laya 自动决策（默认关，不自动下载）
 
@@ -167,6 +181,7 @@ python3 tests/ygo_multi_test.py           # 自动模式多选/合计组合 5 �
 python3 tests/ygo_pokemon_test.py         # YGO 状态/问题构建 29 项
 python3 tests/pokemon_adapter_test.py     # 旧 Gen1 PyBoy 适配器（legacy）31 项
 python3 tests/mgba_adapter_test.py        # 绿宝石中文 charmap/Gen3 队伍解密/战斗/地图/打断判定 17 项
+python3 tests/live_view_test.py           # 实时画面 API/帧/按键/截图/播报附图/YGO 棋盘渲染 26 项（需 GBA ROM，可设 JEV_TEST_ROM）
 python3 tests/consistency_check.py        # 前后端 schema/HTML/main 一致性 188 项
 python3 tests/webui_contract_test.py      # WebUI 路由/DOM/JS 语法/安全转义 28 项
 python3 tests/deck_api_test.py            # 组卡保存/查看/选卡/在线导入/禁卡检测/预设清理 61 项
@@ -185,6 +200,16 @@ sh scripts/install_ygo_bridge.sh          # 从零一键安装真实桥并自测
 
 <details>
 <summary>点击展开更新日志（默认折叠）</summary>
+
+### v1.5.0（WebUI 实时画面 + 截图发送 + mGBA 窗口模式）
+
+- **mGBA helper 升级**：新增 `FRAME`（实时 RGB 帧，base64）、多客户端并发、SDL2 窗口模式（`--window --scale N`）；两种构建：无头 `mgba_bridge` 与窗口版 `mgba_bridge_sdl`（`HAVE_SDL2`，插件按需编译，源码更新自动重建）。
+- **适配器**：`MgbaSocketAdapter` 新增 `window`/`window_scale`、`capture_frame()`、`screenshot_png()`、`info()`、`window_active()`；`act()` 支持 `{"type":"press","key":...}` 与 `wait`。
+- **截图渲染**：新增 `shots.py`：帧→PNG（最近邻放大）、游戏王棋盘渲染（双方 5 格怪兽/魔陷区、手牌、LP、回合阶段、墓地/除外/卡组、公开日志、合法选项面板、里侧卡/攻守/等级），自动寻找系统中文字体并回落英文。
+- **主 LLM 截图发送**：`game_inspect(scope="state", screenshot=true)`、`game_ygo_duel(op="state", screenshot=true)`；通知路由支持可选图片（`notify_screenshot`，懒生成），`_send_notice` 可发 `Image` 元素。
+- **WebUI 实时画面面板**：`GET /live/info`、`GET /live/gba`、`POST /live/gba/key`、`POST /live/gba/shot`、`GET /live/ygo`、`POST /live/ygo/act`、`POST /live/ygo/shot`；GBA 画面 + 屏幕方向键/AB/START/SELECT（按住连走、键盘映射）；YGO 棋盘 + 合法选项按钮（多选勾选提交）；可关闭。
+- **配置项**：`mgba_window`、`mgba_window_scale`、`live_view`、`live_fps`、`notify_screenshot`（schema/HTML/保存/热生效/一致性检查同步）。
+- **验证**：新增 `tests/live_view_test.py`（26 项：渲染/实时帧/按键/截图/工具附图/YGO 棋盘）；真浏览器 20 项（桌面+手机，无 console error）；真实绿宝石实机帧捕获/按键/截图；全量回归 700+ 项通过。
 
 ### v1.4.0（宝可梦绿宝石 GBA 真实可玩）
 

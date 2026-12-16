@@ -10,6 +10,7 @@ the pret/pokeemerald symbol map).
 """
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
@@ -280,17 +281,25 @@ def decode_emerald_text(data: bytes, max_bytes: int = 1600) -> str:
 
 
 class MgbaSocketAdapter:
-    """Headless mGBA adapter for Pokémon Emerald (Gen 3 GBA)."""
+    """mGBA adapter for Pokémon Emerald (Gen 3 GBA).
+
+    Runs headless by default; `window=True` launches the helper with an SDL2
+    window so the player can watch the bot play on the desktop. The WebUI
+    always gets a live frame stream via the helper's FRAME command.
+    """
 
     name = "mgba_http"  # registry key kept for config compatibility
 
     def __init__(self, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
                  game_version: str = "emerald", rom: str = "",
-                 data_dir: Optional[Any] = None) -> None:
+                 data_dir: Optional[Any] = None,
+                 window: bool = False, window_scale: int = 2) -> None:
         self.host = host
         self.port = int(port)
         self.game_version = game_version or "emerald"
         self.rom = (rom or os.environ.get("KIRA_MGBA_ROM", "") or "").strip()
+        self.window = bool(window)
+        self.window_scale = max(1, min(8, int(window_scale or 2)))
         base = Path(data_dir) if data_dir else (Path.home() / ".kira_game_agent" / "mgba")
         self.data_dir = base
         self._sock: Optional[socket.socket] = None
@@ -302,17 +311,45 @@ class MgbaSocketAdapter:
         self.last_snapshot: dict[str, Any] = {}
         self.cached_snapshot: dict[str, Any] = {}
         self._state_dir = self.data_dir / "states" / (Path(self.rom).stem if self.rom else "emerald")
+        self._info_cache: dict[str, Any] = {}
 
     # ---- helper binary / launch -------------------------------------
 
+    @staticmethod
+    def _sdl2_flags() -> list[str]:
+        """pkg-config flags for SDL2, or [] when SDL2 dev files are absent."""
+        cached = getattr(MgbaSocketAdapter, "_sdl_flags_cache", None)
+        if cached is not None:
+            return list(cached)
+        flags: list[str] = []
+        if shutil.which("pkg-config"):
+            try:
+                r = subprocess.run(["pkg-config", "--cflags", "--libs", "sdl2"],
+                                   capture_output=True, text=True, timeout=10)
+                if r.returncode == 0 and r.stdout.strip():
+                    flags = r.stdout.split()
+            except Exception:  # noqa: BLE001
+                pass
+        MgbaSocketAdapter._sdl_flags_cache = flags
+        return list(flags)
+
     def _binary_path(self) -> Path:
+        # Two build variants: headless (no SDL dependency) and SDL2 window.
+        if self.window and self._sdl2_flags():
+            return Path(__file__).with_name("mgba_bridge_sdl")
         return Path(__file__).with_name("mgba_bridge")
 
     def _ensure_binary(self) -> Path:
         binary = self._binary_path()
-        if binary.exists() and os.access(binary, os.X_OK):
-            return binary
         src = Path(__file__).with_name("mgba_bridge.c")
+        # Rebuild when the helper source is newer than the binary (protocol or
+        # window-mode updates ship in the C file, not in a prebuilt blob).
+        if binary.exists() and os.access(binary, os.X_OK):
+            try:
+                if not src.exists() or binary.stat().st_mtime >= src.stat().st_mtime:
+                    return binary
+            except OSError:
+                return binary
         if not src.exists():
             raise RuntimeError(f"mGBA helper 源码缺失：{src}")
         need_pkgs = []
@@ -320,16 +357,23 @@ class MgbaSocketAdapter:
             need_pkgs += ["libmgba", "libmgba-dev"]
         if not (shutil.which("gcc") or shutil.which("cc")):
             need_pkgs.append("gcc")
+        if self.window and not self._sdl2_flags() and shutil.which("apk"):
+            need_pkgs.append("sdl2-dev")
         if need_pkgs and shutil.which("apk"):
             subprocess.run(["apk", "add", "--no-cache", *need_pkgs],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=240)
+            if "sdl2-dev" in need_pkgs:
+                MgbaSocketAdapter._sdl_flags_cache = None
         gcc = shutil.which("gcc") or shutil.which("cc")
         if not gcc:
             raise RuntimeError("缺少 gcc，无法编译 mGBA helper（apk add gcc libmgba-dev）")
-        r = subprocess.run(
-            [gcc, "-O2", str(src), "-lmgba", "-lpthread", "-o", str(binary)],
-            capture_output=True, text=True, timeout=120,
-        )
+        binary = self._binary_path()
+        sdl = self._sdl2_flags() if binary.name.endswith("_sdl") else []
+        cmd = [gcc, "-O2", str(src)]
+        if sdl:
+            cmd += ["-DHAVE_SDL2", *sdl]
+        cmd += ["-lmgba", "-lpthread", "-o", str(binary)]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
         if r.returncode != 0 or not binary.exists():
             raise RuntimeError("mGBA helper 编译失败：" + (r.stderr or r.stdout)[-300:])
         binary.chmod(0o755)
@@ -347,10 +391,12 @@ class MgbaSocketAdapter:
             self._state_dir.mkdir(parents=True, exist_ok=True)
             save = self.data_dir / "saves" / (Path(self.rom).stem + ".sav")
             logf = open(self.data_dir / "logs" / "mgba_bridge.log", "ab")
+            cmd = [str(binary), "--rom", self.rom, "--port", str(self.port),
+                   "--save", str(save), "--state-dir", str(self._state_dir)]
+            if self.window:
+                cmd += ["--window", "--scale", str(self.window_scale)]
             self._proc = subprocess.Popen(
-                [str(binary), "--rom", self.rom, "--port", str(self.port),
-                 "--save", str(save), "--state-dir", str(self._state_dir)],
-                stdout=logf, stderr=subprocess.STDOUT, start_new_session=True,
+                cmd, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True,
             )
         except Exception as e:  # noqa: BLE001
             self.last_error = f"启动 mGBA helper 失败：{e}"
@@ -727,12 +773,16 @@ class MgbaSocketAdapter:
 
     def act(self, steps: list[dict]) -> bool:
         for step in steps:
-            action = str(step.get("action", ""))
+            # Accept both {"action": "confirm"} and {"type": "press", "key": "a"}.
+            action = str(step.get("action") or step.get("key") or "")
             frames = int(step.get("frames", 8) or 8)
             key = KEY_MAP.get(action, KEY_MAP.get(action.lower(), ""))
             if not key:
                 self.last_error = f"unknown action {action!r}"
                 return False
+            if key == "wait":
+                time.sleep(min(2.0, max(0.02, frames / 60.0)))
+                continue
             r = self._cmd(f"KEY {key} {max(1, frames)}")
             if not r or not r.get("ok"):
                 self.last_error = f"mGBA key failed: {r}"
@@ -754,3 +804,66 @@ class MgbaSocketAdapter:
     def screenshot(self, path: str) -> bool:
         r = self._cmd(f"SCREENSHOT {path}")
         return bool(r and r.get("ok"))
+
+    def info(self) -> dict[str, Any]:
+        r = self._cmd("INFO")
+        if isinstance(r, dict) and r.get("ok"):
+            self._info_cache = r
+            return r
+        return {}
+
+    def window_active(self) -> bool:
+        """True when the running helper has an SDL2 window open."""
+        info = self.info()
+        return bool(info.get("window"))
+
+    def capture_frame(self) -> Optional[dict[str, Any]]:
+        """Grab the current framebuffer as raw RGB.
+
+        Returns {"width", "height", "rgb": bytes, "frame": n} or None when the
+        helper is unreachable. Used by the WebUI live view and by chat
+        screenshots (encoded to PNG by the caller).
+        """
+        r = self._cmd("FRAME")
+        if not isinstance(r, dict) or not r.get("ok"):
+            return None
+        try:
+            rgb = base64.b64decode(r.get("rgb", ""))
+        except Exception:  # noqa: BLE001
+            return None
+        w = int(r.get("width") or 0)
+        h = int(r.get("height") or 0)
+        if w <= 0 or h <= 0 or len(rgb) < w * h * 3:
+            return None
+        return {"width": w, "height": h, "rgb": rgb, "frame": int(r.get("frame") or 0)}
+
+    def screenshot_png(self, path: str, scale: int = 2) -> bool:
+        """Capture the framebuffer and write a PNG (via Pillow, or raw PPM)."""
+        frame = self.capture_frame()
+        if not frame:
+            # Fallback: helper-side PPM dump.
+            ppm = path + ".ppm" if not path.lower().endswith(".ppm") else path
+            if not self.screenshot(ppm):
+                return False
+            try:
+                from PIL import Image
+                Image.open(ppm).save(path)
+                try:
+                    os.unlink(ppm)
+                except OSError:
+                    pass
+                return True
+            except Exception:  # noqa: BLE001
+                return False
+        try:
+            from PIL import Image
+            im = Image.frombytes("RGB", (frame["width"], frame["height"]), frame["rgb"])
+            if scale and int(scale) > 1:
+                im = im.resize((frame["width"] * int(scale), frame["height"] * int(scale)),
+                               Image.NEAREST)
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            im.save(path, format="PNG")
+            return True
+        except Exception as e:  # noqa: BLE001
+            log.warning("screenshot_png failed: %s", e)
+            return False

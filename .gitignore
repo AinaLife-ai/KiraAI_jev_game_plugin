@@ -12,3 +12,6 @@ obj/
 
 # compiled native helper
 bridge/adapters/mgba_bridge
+
+# SDL window variant (built on demand)
+bridge/adapters/mgba_bridge_sdl

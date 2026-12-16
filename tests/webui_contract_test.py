@@ -78,6 +78,9 @@ def main():
         ("POST", "/reconnect"), ("GET", "/ygo/decks"), ("POST", "/ygo/decks/import"),
         ("GET", "/ygo_bridge/status"), ("POST", "/ygo_bridge/install"),
         ("POST", "/ygo_bridge/start"), ("POST", "/ygo_bridge/stop"),
+        ("GET", "/live/info"), ("GET", "/live/gba"), ("POST", "/live/gba/key"),
+        ("POST", "/live/gba/shot"), ("GET", "/live/ygo"), ("POST", "/live/ygo/act"),
+        ("POST", "/live/ygo/shot"),
     }
     check("all WebUI routes registered", expected_routes <= routes,
           str(sorted(expected_routes - routes)))

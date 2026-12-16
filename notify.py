@@ -7,6 +7,8 @@ Rules (user requirements):
 - Never block the decision loop: enqueue is non-blocking, bounded queue
   drops oldest on overflow, worker sends with timeout.
 - Per (sid, kind) minimum interval to avoid spam.
+- Optional screenshot: an entry may carry an image path; the worker passes
+  it to the send callable as keyword `image=` when supported.
 
 Pure routing logic (_route) is unit-testable offline; the worker uses
 asyncio.Queue and a framework-agnostic send callable.
@@ -14,13 +16,25 @@ asyncio.Queue and a framework-agnostic send callable.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import time
-from typing import Awaitable, Callable, Optional
+from typing import Any, Awaitable, Callable, Optional
 
 log = logging.getLogger("kira_game_agent.notify")
 
-SendFn = Callable[[str, str], Awaitable[None]]  # (sid, text) -> awaitable
+SendFn = Callable[..., Awaitable[None]]  # (sid, text[, image=path]) -> awaitable
+
+
+def _accepts_image(fn: Any) -> bool:
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    for p in sig.parameters.values():
+        if p.kind == inspect.Parameter.VAR_KEYWORD or p.name == "image":
+            return True
+    return False
 
 
 class NotifyRouter:
@@ -40,11 +54,13 @@ class NotifyRouter:
         self.default_session = default_session
         self.queue_size = queue_size
         self.send_timeout = send_timeout
+        self._send_takes_image = _accepts_image(send)
         self._queue: asyncio.Queue = asyncio.Queue(maxsize=queue_size)
-        self._last: dict[tuple[str, str], float] = {}  # (sid, kind) -> ts
+        self._last: dict[tuple[str, str, str], float] = {}  # (sid, kind, dedupe) -> ts
         self._worker: Optional[asyncio.Task] = None
         self.dropped = 0
         self.sent = 0
+        self.images = 0
 
     # ---- lifecycle -------------------------------------------------
 
@@ -99,7 +115,9 @@ class NotifyRouter:
     # ---- enqueue (never blocks the caller) -------------------------
 
     def enqueue(self, engine_id: str, kind: str, text: str, bound_sids: list[str],
-                dedupe_key: str = "") -> None:
+                dedupe_key: str = "", image: Any = None) -> None:
+        """Queue one notification. `image` may be a path or a zero-arg factory
+        (called in a worker thread only if the event passes rate limiting)."""
         targets = self._route(engine_id, kind, bound_sids, dedupe_key)
         for sid in targets:
             if self._queue.full():
@@ -111,7 +129,7 @@ class NotifyRouter:
                 except asyncio.QueueEmpty:
                     pass
             try:
-                self._queue.put_nowait((sid, text))
+                self._queue.put_nowait((sid, text, image))
             except asyncio.QueueFull:
                 self.dropped += 1
 
@@ -119,9 +137,23 @@ class NotifyRouter:
 
     async def _worker_loop(self) -> None:
         while True:
-            sid, text = await self._queue.get()
+            item = await self._queue.get()
+            sid, text = item[0], item[1]
+            image = item[2] if len(item) > 2 else None
             try:
-                await asyncio.wait_for(self.send(sid, text), timeout=self.send_timeout)
+                img_path = image
+                if callable(img_path):
+                    try:
+                        img_path = await asyncio.to_thread(img_path)
+                    except Exception as e:  # noqa: BLE001
+                        log.warning("notify image factory failed: %s", e)
+                        img_path = None
+                if img_path and self._send_takes_image:
+                    await asyncio.wait_for(self.send(sid, text, image=img_path),
+                                           timeout=self.send_timeout)
+                    self.images += 1
+                else:
+                    await asyncio.wait_for(self.send(sid, text), timeout=self.send_timeout)
                 self.sent += 1
             except asyncio.CancelledError:
                 raise
@@ -134,6 +166,7 @@ class NotifyRouter:
         return {
             "queued": self._queue.qsize(),
             "sent": self.sent,
+            "images": self.images,
             "dropped": self.dropped,
             "default_session": self.default_session,
             "extra_sids": len(self.extra_sids),

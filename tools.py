@@ -122,6 +122,7 @@ class GameYgoDuel(BaseTool):
             "options": {"type": "string", "description": "chain：逗号分隔选项编号序列"},
             "refresh": {"type": "boolean", "description": "state：默认 true 实时；false 用 5 秒缓存"},
             "full": {"type": "boolean", "description": "state：true 显示最多 30 项/长效果（默认 15 项/90 字）"},
+            "screenshot": {"type": "boolean", "description": "state：true=顺便把当前棋盘画面发给用户（截图）", "default": False},
             "n": {"type": "integer", "description": "log 条数（默认 12）"},
             "action": {"type": "string", "description": "兼容：动作名（优先用 option 编号）"},
             "card": {"type": "string", "description": "兼容：配合 action 的卡名"},

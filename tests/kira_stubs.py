@@ -94,9 +94,21 @@ def install() -> None:
         def __init__(self, text=""):
             self.text = text
 
+    class Image:
+        def __init__(self, image="", mime=None, name=None, caption=None):
+            self.image = image
+            self.mime = mime
+            self.name = name
+            self.caption = caption
+            self.file = image
+
     class MessageChain:
         def __init__(self, elements=None):
             self.elements = elements or []
+
+    class _ToolResult:
+        def __init__(self, content=""):
+            self.content = content
 
     class KiraMessageBatchEvent:
         pass
@@ -117,6 +129,7 @@ def install() -> None:
     message_utils.KiraMessageBatchEvent = KiraMessageBatchEvent
     message_utils.KiraCustomEvent = KiraCustomEvent
     message_elements.Text = Text
+    message_elements.Image = Image
     prompt_manager.Prompt = Prompt
     agent_tool.ToolResult = ToolResult
     tool_utils.BaseTool = BaseTool

@@ -651,7 +651,17 @@ async def duel(plugin, event, op: str, **kw) -> str:
             return ("还没有对局状态。先用 game_ygo 完成：decks→host/join→ready→start。\n"
                     + (f"桥状态：{getattr(adapter, 'last_error', '')}" if getattr(adapter, "last_error", "") else ""))
         _stage_after(eng, snap)
-        return _brief_state(eng, snap, full=bool(kw.get("full", False)))
+        text = _brief_state(eng, snap, full=bool(kw.get("full", False)))
+        if kw.get("screenshot"):
+            attach = getattr(plugin, "_attach_screenshot", None)
+            if callable(attach):
+                try:
+                    note = await attach(event, "ygo_engine", caption="当前游戏王对局棋盘")
+                    if note:
+                        text = text + "\n" + note
+                except Exception as e:  # noqa: BLE001
+                    log.warning("ygo screenshot attach failed: %s", e)
+        return text
 
     if op == "log":
         snap = await asyncio.to_thread(adapter.get_state)

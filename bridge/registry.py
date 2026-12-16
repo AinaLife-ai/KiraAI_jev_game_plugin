@@ -43,6 +43,8 @@ def create_adapter(game: str, cfg: dict) -> Optional[Any]:
             game_version=cfg.get("game_version", "emerald") or "emerald",
             rom=cfg.get("rom", "") or "",
             data_dir=cfg.get("data_dir") or None,
+            window=bool(cfg.get("mgba_window", False)),
+            window_scale=int(cfg.get("mgba_window_scale", 2) or 2),
         )
 
     if game == "ygo_engine":
