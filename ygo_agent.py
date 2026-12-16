@@ -656,7 +656,7 @@ async def duel(plugin, event, op: str, **kw) -> str:
             attach = getattr(plugin, "_attach_screenshot", None)
             if callable(attach):
                 try:
-                    note = await attach(event, "ygo_engine", caption="当前游戏王对局棋盘")
+                    note = await attach(event, "ygo_engine")
                     if note:
                         text = text + "\n" + note
                 except Exception as e:  # noqa: BLE001

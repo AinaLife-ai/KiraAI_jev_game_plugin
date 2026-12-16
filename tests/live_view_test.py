@@ -106,6 +106,8 @@ async def test_ygo_live():
             sid, chain = ctx.sent[-1]
             elems = getattr(chain, "elements", None) or getattr(chain, "message_list", [])
             check("chain contains image element", any(type(e).__name__ == "Image" for e in elems), str(elems))
+            check("tool screenshot chain is bare image (no caption text)",
+                  len(elems) == 1 and type(elems[0]).__name__ == "Image", str(elems))
         # live action: there must be legal options in the duel, and clicking one works
         res2 = await plugin.api_live_ygo()
         acts = res2.get("actions") or []
@@ -176,6 +178,10 @@ async def test_mgba_live():
         out = await plugin.game_inspect(event, scope="state", screenshot=True)
         check("game_inspect screenshot note", "截图" in out, out[-160:])
         check("gba image sent", len(ctx.sent) >= 1, ctx.sent)
+        if ctx.sent:
+            elems = ctx.sent[-1][1].elements
+            check("gba screenshot is bare image (no caption text)",
+                  len(elems) == 1 and type(elems[0]).__name__ == "Image", elems)
     finally:
         await asyncio.to_thread(eng.adapter.stop)
 
@@ -185,6 +191,9 @@ async def test_notify_image():
     from jev_game_plugin.main import KiraGameAgentPlugin
     check("_send_notice accepts image kwarg", _accepts_image(KiraGameAgentPlugin._send_notice))
     check("_send_chat accepts image kwarg", _accepts_image(KiraGameAgentPlugin._send_chat))
+    import inspect as _inspect
+    check("_send_screenshot has no caption parameter",
+          "caption" not in _inspect.signature(KiraGameAgentPlugin._send_screenshot).parameters)
     sent = []
     chat_sent = []
 
@@ -219,7 +228,7 @@ async def test_notify_image():
     check("stats count images/chat_sent", r.images == 1 and r.chat_sent == 1, r.stats())
 
     # _send_notice is wake-only (text to LLM, no image element);
-    # _send_chat sends text+image to user via send_message_chain (no LLM wake).
+    # _send_chat sends a bare picture to chat via send_message_chain (no LLM wake).
     ctx = FakeCtx()
     cfg = {"section_jev": {"backend": "jev", "api_key": ""}, "section_bridge": {"enabled_games": []},
            "section_ygo": {}, "section_notify": {"notify_enabled": False}}
@@ -231,10 +240,17 @@ async def test_notify_image():
         type(e).__name__ == "Image" for e in ctx.sent[0][1].elements), ctx.sent)
 
     ctx.sent.clear(); ctx.notices.clear()
-    await plugin._send_chat("qq:gm:1", "轮到你决策", image="/tmp/fake.png")
+    await plugin._send_chat("qq:gm:1", image="/tmp/fake.png")
     check("chat broadcast does not wake LLM", len(ctx.notices) == 0, ctx.notices)
-    check("chat broadcast carries text+image", len(ctx.sent) == 1 and len(ctx.sent[0][1].elements) == 2
-          and any(type(e).__name__ == "Image" for e in ctx.sent[0][1].elements), ctx.sent)
+    check("chat broadcast is a bare image (no caption text)",
+          len(ctx.sent) == 1 and len(ctx.sent[0][1].elements) == 1
+          and type(ctx.sent[0][1].elements[0]).__name__ == "Image", ctx.sent)
+    # Even if a text is passed, the chat channel only ever sends the picture.
+    ctx.sent.clear()
+    await plugin._send_chat("qq:gm:1", "ignored", image="/tmp/fake.png")
+    check("chat channel drops text argument",
+          len(ctx.sent) == 1 and len(ctx.sent[0][1].elements) == 1
+          and type(ctx.sent[0][1].elements[0]).__name__ == "Image", ctx.sent)
 
     # Without send_message_chain, chat broadcast fails gracefully (no crash)
     class CtxNoSend(FakeCtx):
@@ -272,8 +288,8 @@ async def test_notify_image():
     check("e2e: chat broadcast sent to user", len(ctx3.sent) == 1, ctx3.sent)
     if ctx3.sent:
         elems = ctx3.sent[0][1].elements
-        check("e2e: chat broadcast has text+image", len(elems) == 2
-              and any(type(e).__name__ == "Image" for e in elems), elems)
+        check("e2e: chat broadcast is a bare image", len(elems) == 1
+              and type(elems[0]).__name__ == "Image", elems)
 
     # Empty YGO snapshot must be an error, not an empty board
     fake_eng = SimpleNamespace(game="ygo_engine", sid="qq:gm:9", cached_snapshot={},

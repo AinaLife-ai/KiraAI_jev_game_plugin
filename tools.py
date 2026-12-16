@@ -65,7 +65,7 @@ class GameYgo(BaseTool):
     name = "game_ygo"
     description = (
         "游戏王真实联机（默认公共服 s1.ygo233.com:233，无需 Jev/EDOPro）。"
-        "【聊天收到房间号】用户发来房间号/房名（如「1234」「M#竞技」）时：立刻 op=join room=<原样> → op=ready → 房主 op=start，并告知用户对手名。"
+        "【聊天收到房间号】用户发来房间号/房名（如「1234」「M#竞技」，想和你对战时）：立刻 op=join room=<原样> → op=ready → 房主 op=start，并告知用户对手名。"
         "桥未装先 op=install_bridge（bridge_status 查进度）；check_presets 手动检测 233 卡表（每 7 天自动检测）。"
         "流程：decks 看自己的卡组(默认;all=true 含合法预设) / show_deck / check_deck / find_cards(简中名或卡密) → "
         "build_deck(ydk/ydk_url/ydk_path/卡名xN/卡密，自动做禁卡表检测并保存设为当前) → host(空room自动命名) 或 join(空room随机匹配) → ready → 房主 start；对局用 game_ygo_duel。"
@@ -122,7 +122,7 @@ class GameYgoDuel(BaseTool):
             "options": {"type": "string", "description": "chain：逗号分隔选项编号序列"},
             "refresh": {"type": "boolean", "description": "state：默认 true 实时；false 用 5 秒缓存"},
             "full": {"type": "boolean", "description": "state：true 显示最多 30 项/长效果（默认 15 项/90 字）"},
-            "screenshot": {"type": "boolean", "description": "state：true=顺便把当前棋盘画面发给用户（截图）", "default": False},
+            "screenshot": {"type": "boolean", "description": "state：true=顺便把当前棋盘画面发到聊天", "default": False},
             "n": {"type": "integer", "description": "log 条数（默认 12）"},
             "action": {"type": "string", "description": "兼容：动作名（优先用 option 编号）"},
             "card": {"type": "string", "description": "兼容：配合 action 的卡名"},

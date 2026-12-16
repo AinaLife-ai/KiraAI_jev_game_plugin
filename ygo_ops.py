@@ -317,6 +317,8 @@ def describe_option(oid: str, action: dict, with_effect: bool = True, effect_lim
                 parts.append(f"→{PHASE_ZH.get(str(v), str(v))}")
             else:
                 parts.append(f"目标:{v}")
+    if action.get("desc"):
+        parts.append(str(action["desc"])[:60])
     if action.get("answer") not in (None, ""):
         parts.append(str(action["answer"]))
     if action.get("value") not in (None, ""):
@@ -327,8 +329,6 @@ def describe_option(oid: str, action: dict, with_effect: bool = True, effect_lim
         parts.append(f"值{sv}" + (f"/{sv2}" if sv2 not in (None, sv) else ""))
     if action.get("index") not in (None, ""):
         parts.append(f"槽{action['index']}")
-    if action.get("desc"):
-        parts.append(str(action["desc"])[:60])
     if with_effect:
         eff = card_effect(action, limit=effect_limit) or (
             card_effect(action.get("card"), limit=effect_limit)

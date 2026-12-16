@@ -5,9 +5,9 @@ Two delivery channels (both go through this queue so rate limits are shared):
 - ``wake`` (default): the send callable publishes a KiraAI notice — it wakes
   the main LLM for a decision (LLM-facing; NOT echoed to the IM user).
 - ``chat``: the send callable sends a message straight to the chat adapter
-  via ``send_message_chain`` — the user sees text (+ optional screenshot)
-  WITHOUT waking the LLM. This is the "ride-along broadcast" channel used for
-  automatic progress pictures.
+  via ``send_message_chain`` — the user sees a bare picture (no caption text)
+  WITHOUT waking the LLM. This is the "ride-along picture" channel used for
+  automatic progress screenshots.
 
 Rules (user requirements):
 - The session that issued the command gets the notification by default

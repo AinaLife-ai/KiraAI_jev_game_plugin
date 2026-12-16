@@ -617,16 +617,14 @@ class KiraGameAgentPlugin(BasePlugin):
             dedupe = str(payload.get("text", ""))[:80]
         # Wake channel: notice to the main LLM (drives the manual play loop).
         self.notify.enqueue(eid, kind, text, bound, dedupe_key=dedupe)
-        # Chat channel: user-facing ride-along broadcast. When
-        # notify_screenshot is on, the current picture is attached to the
-        # broadcast and sent straight to chat — the LLM is NOT woken for it
-        # (no extra notice, no extra turn). Throttled per (sid, kind) by
-        # min_interval (dedupe_key empty), unlike the per-state wake notice.
+        # Chat channel: user-facing ride-along picture. When notify_screenshot
+        # is on, the current picture is sent straight to chat as a BARE image
+        # (no text) — the LLM is NOT woken for it (no extra notice/turn).
+        # Throttled per (sid, kind) by min_interval (dedupe_key empty).
         if self.notify_cfg.get("notify_screenshot") and kind in ("need_input", "goal_done"):
-            btext = self._broadcast_text(kind, payload, eid) or "🎮 当前游戏画面"
             game = str(payload.get("game") or (getattr(eng, "game", "") if eng else ""))
             image = lambda _eid=eid, _game=game: self._capture_screenshot_sync(_eid, _game, 2)
-            self.notify.enqueue(eid, kind, btext, bound, dedupe_key="",
+            self.notify.enqueue(eid, kind, "", bound, dedupe_key="",
                                 image=image, channel="chat")
 
     def _event_text(self, kind: str, payload: dict, eid: str = "") -> str:
@@ -645,12 +643,12 @@ class KiraGameAgentPlugin(BasePlugin):
             if game == "ygo_engine":
                 return (f"🎮 游戏王轮到你决策：{payload.get('reason', '轮到你')}，"
                         f"当前 {payload.get('options', '?')} 个合法选项。{summary}\n"
-                        "用 game_ygo_duel op=state 看完整合法选项（可加 screenshot=true 顺便截图给用户），"
+                        "用 game_ygo_duel op=state 看完整合法选项（可加 screenshot=true 发当前画面），"
                         "op=act option=编号 执行，op=chain options=编号1,编号2 可连打。")
             label = "宝可梦 绿宝石" if game == "mgba_http" else (
                 "宝可梦" if game == "pokemon_pyboy" else (game or "游戏"))
             return (f"🎮 {label} 需要你的操作。{summary}\n"
-                    "用 game_inspect(scope=state) 查看完整状态（可加 screenshot=true 顺便截图给用户），"
+                    "用 game_inspect(scope=state) 查看完整状态（可加 screenshot=true 发当前画面），"
                     "game_direct(kind=command, action=...) 执行动作，或 game_chain 连招。")
         if kind == "action":
             if payload.get("ok") is False:
@@ -672,48 +670,14 @@ class KiraGameAgentPlugin(BasePlugin):
             return ""
         return ""
 
-    def _broadcast_text(self, kind: str, payload: dict, eid: str = "") -> str:
-        """Short user-facing text for the chat-channel broadcast (no LLM hints)."""
-        if kind == "room_update":
-            return str(payload.get("text", ""))
-        eng = self.engines.get(eid)
-        game = str(payload.get("game") or (getattr(eng, "game", "") if eng else ""))
-        snap = getattr(eng, "cached_snapshot", None) if eng is not None else None
-        summary = ""
-        if eng is not None and snap:
-            try:
-                summary = self._compact_summary(eng, snap)
-            except Exception:  # noqa: BLE001
-                summary = ""
-        # The compact summary ends with LLM-facing tool hints; the user-facing
-        # broadcast must not tell the human to call game_* tools.
-        for hint in ("详情 game_ygo_duel op=state，操作 op=act option=编号",
-                     "详情 game_ygo_duel op=state，操作 op=act option=编号"):
-            summary = summary.replace(hint, "").strip()
-        label = "游戏王" if game == "ygo_engine" else (
-            "宝可梦 绿宝石" if game == "mgba_http" else (game or "游戏"))
-        if kind == "need_input":
-            return f"🎮 {label}：{payload.get('reason', '轮到你操作')}。{summary}".strip()
-        if kind == "goal_done":
-            return f"✅ 目标完成：{payload.get('goal', '?')}。{summary}".strip()
-        if kind == "danger":
-            return f"⚠️ 危险等级上升（{payload.get('level', '?')}）。{summary}".strip()
-        if kind == "stuck":
-            return f"🔄 检测到卡住，正在调整策略。{summary}".strip()
-        return ""
-
-    async def _send_chat(self, sid: str, text: str, image: Optional[str] = None) -> None:
-        """Chat-channel broadcast: text (+ optional ride-along screenshot) sent
-        straight to the chat adapter via send_message_chain. The main LLM is
-        NOT woken by this path."""
+    async def _send_chat(self, sid: str, text: str = "", image: Optional[str] = None) -> None:
+        """Chat-channel broadcast: a bare picture sent straight to the chat
+        adapter via send_message_chain (no text — the bot says what it wants
+        in its own reply). The main LLM is NOT woken by this path."""
         elems: list[Any] = []
-        if text:
-            elems.append(Text(text))
         if image:
             img = self._image_element(image)
             if img is not None:
-                if not text:
-                    elems.append(Text("🎮 当前游戏画面"))
                 elems.append(img)
         if not elems:
             return
@@ -821,21 +785,18 @@ class KiraGameAgentPlugin(BasePlugin):
             log.warning("capture screenshot failed (%s): %s", g, e)
         return None
 
-    async def _send_screenshot(self, sid: str, path: str, caption: str = "") -> bool:
-        """Send a PNG to the chat session as a real Image message.
+    async def _send_screenshot(self, sid: str, path: str) -> bool:
+        """Send a bare PNG to the chat session as a real Image message.
 
         Uses `ctx.send_message_chain` (direct adapter delivery). A notice event
         cannot be used as a fallback: it only wakes the LLM, the user would
-        never see the image.
+        never see the image. No caption is attached — the bot says whatever it
+        wants in its own reply.
         """
         img = self._image_element(path)
         if img is None:
             return False
-        elems: list[Any] = []
-        if caption:
-            elems.append(Text(caption))
-        elems.append(img)
-        chain = MessageChain(elems)
+        chain = MessageChain([img])
         sender = getattr(self.ctx, "send_message_chain", None)
         if not callable(sender):
             log.warning("send_message_chain unavailable; cannot deliver screenshot to chat")
@@ -955,7 +916,7 @@ class KiraGameAgentPlugin(BasePlugin):
 
     @register.tool(
         name="game_play",
-        description="开始游玩指定游戏（本会话独立实例，可多游戏并行）。用户说'帮我玩XX游戏'时调用。",
+        description="开始自己玩指定游戏（本会话独立实例，可多游戏并行；也可和用户一起玩/对战）。",
         params={
             "type": "object",
             "properties": {
@@ -1004,13 +965,13 @@ class KiraGameAgentPlugin(BasePlugin):
                     "game_ygo op=decks 看卡组 / op=find_cards 查卡 / op=build_deck 组卡（支持 .ydk、卡密、卡名）→ "
                     "host 建房（指定 room，留空自动命名；默认服务器 s1.ygo233.com:233）或 join 进房（留空随机匹配）→ "
                     "ready → 房主 start；对局用 game_ygo_duel op=state 看局面、op=act option=编号 操作、op=chain 连打。"
-                    "用户想看图时用 game_ygo_duel op=state screenshot=true 顺便把棋盘截图发出来。"
+                    "想发当前棋盘时用 game_ygo_duel op=state screenshot=true。"
                     + (f" 当前目标：{goal}" if goal else ""))
         if game == "mgba_http":
             return ("宝可梦绿宝石（mGBA 模拟器）已就绪（" + mode_text + "）。"
                     "先 game_inspect(scope=state) 看当前对话文本/位置/局部地图/可走方向/队伍/招式/战斗状态；"
                     "game_direct(kind=command, action=confirm|cancel|menu|move_up|move_down|move_left|move_right|wait) 操作，"
-                    "或 game_chain 连招。用户想看图时用 game_inspect(scope=state, screenshot=true) 顺便截图发出来。"
+                    "或 game_chain 连招。想发当前画面时用 game_inspect(scope=state, screenshot=true)。"
                     "每步动作后会有需要操作的提示。"
                     + (f" 当前目标：{goal}" if goal else ""))
         if game == "pokemon_pyboy":
@@ -1021,7 +982,7 @@ class KiraGameAgentPlugin(BasePlugin):
 
     @register.tool(
         name="game_state",
-        description="查询指定游戏（默认本会话最近启动的）的实时状态摘要。用户问'现在怎么样了/到什么进度了'时调用。",
+        description="查询指定游戏（默认本会话最近启动的）的实时状态摘要。想知道局面/进度时调用。",
         params={
             "type": "object",
             "properties": {
@@ -1151,7 +1112,7 @@ class KiraGameAgentPlugin(BasePlugin):
 
     @register.tool(
         name="game_command",
-        description="手动执行一个游戏操作原语（confirm/cancel/menu/move_up/move_down/move_left/move_right/wait 或游戏特有动作）。用户要改变操作时调用。",
+        description="手动执行一个游戏操作原语（confirm/cancel/menu/move_up/move_down/move_left/move_right/wait 或游戏特有动作）。想直接改操作时调用。",
         params={
             "type": "object",
             "properties": {
@@ -1177,7 +1138,7 @@ class KiraGameAgentPlugin(BasePlugin):
 
     @register.tool(
         name="game_set_goal",
-        description="热修改当前游戏目标（下一决策周期生效）。用户让 bot 改变打法/目标时调用。",
+        description="热修改当前游戏目标（下一决策周期生效）。想改变打法/目标时调用。",
         params={
             "type": "object",
             "properties": {
@@ -1729,7 +1690,7 @@ class KiraGameAgentPlugin(BasePlugin):
 
     @register.tool(
         name="game_control",
-        description="控制游戏决策循环：暂停/恢复/停止。用户说'暂停/继续/停吧'时调用。",
+        description="控制游戏决策循环：暂停/恢复/停止。",
         params={
             "type": "object",
             "properties": {
@@ -1748,14 +1709,14 @@ class KiraGameAgentPlugin(BasePlugin):
 
     @register.tool(
         name="game_inspect",
-        description="查看游戏信息：实时状态/决策日志/诊断，可选顺便截一张当前游戏画面发给用户。用户问'现在怎么样了/最近做了什么/出问题了没/给我看看画面'时调用。",
+        description="查看游戏信息：实时状态/决策日志/诊断，可选顺便截一张当前游戏画面发到聊天。看局面/查日志/出问题排查/发图时调用。",
         params={
             "type": "object",
             "properties": {
                 "scope": {"type": "string", "description": "state / logs / diag", "enum": ["state", "logs", "diag"], "default": "state"},
                 "game": {"type": "string", "description": "可选：游戏标识，不传用本会话默认引擎"},
                 "n": {"type": "integer", "description": "logs 时的条数"},
-                "screenshot": {"type": "boolean", "description": "true=顺便把当前游戏画面（GBA 截图/游戏王棋盘）发给用户", "default": False},
+                "screenshot": {"type": "boolean", "description": "true=顺便把当前游戏画面（GBA 截图/游戏王棋盘）发到聊天", "default": False},
             },
             "required": ["scope"],
         },
@@ -1769,13 +1730,13 @@ class KiraGameAgentPlugin(BasePlugin):
         else:
             text = await self.game_state(event, game)
         if screenshot:
-            note = await self._attach_screenshot(event, game, caption="当前游戏画面")
+            note = await self._attach_screenshot(event, game)
             if note:
                 text = text + "\n" + note
         return text
 
-    async def _attach_screenshot(self, event, game: str = "", caption: str = "") -> str:
-        """Capture and send a picture of the session's game to chat."""
+    async def _attach_screenshot(self, event, game: str = "") -> str:
+        """Capture and send a bare picture of the session's game to chat."""
         eng = self._default_engine(getattr(event, "sid", ""), game)
         if eng is None:
             return "（截图未发送：本会话没有运行中的游戏）"
@@ -1783,14 +1744,14 @@ class KiraGameAgentPlugin(BasePlugin):
         path = await asyncio.to_thread(self._capture_screenshot_sync, eid, getattr(eng, "game", ""), 2)
         if not path:
             return "（截图失败：拿不到当前游戏画面）"
-        ok = await self._send_screenshot(getattr(event, "sid", ""), path, caption)
+        ok = await self._send_screenshot(getattr(event, "sid", ""), path)
         if ok:
             return f"（已截图发送给用户：{Path(path).name}）"
         return f"（截图已保存但发送失败：{path}）"
 
     @register.tool(
         name="game_direct",
-        description="直接操作游戏：执行动作/改目标/问 Jev。用户让 bot 改变操作/打法/目标时调用。",
+        description="直接操作游戏：执行动作/改目标/问 Jev。想改操作/打法/目标时调用。",
         params={
             "type": "object",
             "properties": {

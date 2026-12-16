@@ -8,7 +8,7 @@
 - **零 VLM**：状态全部来自模拟器内存 / 真实引擎 / 游戏 mod；代码执行动作。
 - 可选：泰拉瑞亚（TerraBlind HTTP）、通用 HTTP 桥；旧 PyBoy Gen1 适配器仅保留兼容，不再默认启用。
 
-> 版本 1.5.2：修复 **YGO 里侧卡分区**（桥新增 `zone` 标记与 `field_*_monster`/`field_*_spell` 分区字段，里侧卡也能分清怪兽区/魔陷区，文本/棋盘/WebUI 一致）并重做**播报附图**语义（播报直发聊天并自动搭车带截图、**不唤醒主 LLM**；主 LLM 主动发图仍是 `screenshot=true` 传参）。详见文末折叠的「更新日志」。
+> 版本 1.5.3：**截图/播报统一为纯图片**（`screenshot=true` 工具截图与 `notify_screenshot` 搭车图都只发 Image、不带固定文案，想说什么由 bot 在自己的回复里说；工具描述改为「bot 自己主动玩/和用户互动对战」视角）；**不做插件侧忙闲门控**（KiraAI 自带会话缓冲合并 + 每会话串行锁，见更新日志）。详见文末折叠的「更新日志」。
 
 ---
 
@@ -69,7 +69,7 @@ Registered 4 hooks ...
 - **主 LLM 截图发送**：
   - `game_inspect(scope="state", screenshot=true)`：查状态的同时把当前画面（GBA 截图 / 游戏王棋盘）作为图片消息发到当前会话；返回文本会注明「已截图发送」。
   - `game_ygo_duel(op="state", screenshot=true)`：同样附带棋盘截图。
-  - 配置页「播报时附带游戏截图」（`notify_screenshot`）：开启后，轮到决策/目标完成的播报会**直接发到聊天并自动搭车附上一张当前画面**（文本+图片一条消息，`send_message_chain`），**不会唤醒主 LLM**（不产生额外 notice/额外回合）；截图懒生成，被限流丢弃的播报不会截图。主 LLM 主动发图则是工具传参（上面两条 `screenshot=true`）。
+  - 配置页「播报时附带游戏截图」（`notify_screenshot`）：开启后，轮到决策/目标完成的播报会**直接发到聊天一张当前画面**（纯图片，`send_message_chain`，**不带说明文字**），**不会唤醒主 LLM**（不产生额外 notice/额外回合）；截图懒生成，被限流丢弃的播报不会截图。主 LLM 主动发图则是工具传参（上面两条 `screenshot=true`），同样只发图片、不带 caption。
   - 截图保存在插件数据目录 `shots/shot_*.png`（自动保留最近 40 张）；棋盘渲染用 Pillow + 系统中文字体（找不到中文字体时自动回落英文标签）。
 
 ## 可选：Jev / laya 自动决策（默认关，不自动下载）
@@ -181,8 +181,8 @@ python3 tests/ygo_multi_test.py           # 自动模式多选/合计组合 5 �
 python3 tests/ygo_pokemon_test.py         # YGO 状态/问题构建 29 项
 python3 tests/pokemon_adapter_test.py     # 旧 Gen1 PyBoy 适配器（legacy）31 项
 python3 tests/mgba_adapter_test.py        # 绿宝石中文 charmap/Gen3 队伍解密/战斗/地图/打断判定 17 项
-python3 tests/live_view_test.py           # 实时画面 API/帧/按键/截图/播报双通道/YGO 棋盘渲染 55 项（GBA 部分需 ROM，可设 JEV_TEST_ROM，缺 ROM 自动跳过）
-python3 tests/consistency_check.py        # 前后端 schema/HTML/main 一致性 188 项
+python3 tests/live_view_test.py           # 实时画面 API/帧/按键/截图/播报双通道/YGO 棋盘渲染 59 项（GBA 部分需 ROM，可设 JEV_TEST_ROM，缺 ROM 自动跳过）
+python3 tests/consistency_check.py        # 前后端 schema/HTML/main 一致性 208 项
 python3 tests/webui_contract_test.py      # WebUI 路由/DOM/JS 语法/安全转义 28 项
 python3 tests/deck_api_test.py            # 组卡保存/查看/选卡/在线导入/禁卡检测/预设清理 61 项
 python3 tests/preset_check_test.py        # 233 禁卡表自动检测/自建卡检测/缓存/文件同步 27 项
@@ -200,6 +200,13 @@ sh scripts/install_ygo_bridge.sh          # 从零一键安装真实桥并自测
 
 <details>
 <summary>点击展开更新日志（默认折叠）</summary>
+
+### v1.5.3（截图纯图化 + bot 主动玩视角）
+
+- **截图统一为纯图片**：`game_inspect(scope="state", screenshot=true)` / `game_ygo_duel(op="state", screenshot=true)` 与 `notify_screenshot` 的搭车播报都不再附带固定文案（原「当前游戏画面」「当前游戏王对局棋盘」「播报文本」已移除）——`_send_screenshot` 去掉 `caption` 参数，`_send_chat` 只发 Image 元素；想说什么由 bot 在自己的回复里说。工具返回仍注明「已截图发送给用户：shot_xxx.png」。
+- **工具描述改为「bot 自己玩」视角**：`game_play` / `game_state` / `game_inspect` / `game_direct` / `game_command` / `game_set_goal` / `game_control` 与 `game_ygo` 的房间号提示去掉「用户让我玩/用户要改」的助手口吻，改为 bot 主动开玩、邀请用户一起玩/对战的表述。
+- **不做插件侧忙闲门控（设计结论）**：复核 KiraAI v3.5.1 源码：`DefaultChatPlugin.handle_msg` 对每条消息/notice 先 `event.buffer()`，按 `bot_config.bot.max_message_interval`（默认 2s）防抖、`max_buffer_messages`（默认 5）满即 flush；`publish_buffered_messages` 把所有缓冲消息合并成一个 `KiraMessageBatchEvent`（`messages=[...]`）交给一次 LLM 回合；`DefaultIMWorkflow.handle_batch_event` 用每会话 `asyncio.Lock` 串行化整回合（历史快照+模型+记忆保存）。因此 LLM 忙时到达的 notice 不会丢：它被缓冲合并，等当前回合结束后立即成为下一回合的输入；`EventBus` 每个事件独立 task 分发，`publish_notice` 不阻塞引擎循环。插件侧若再加「忙时跳过/延迟」门控，反而可能把 bot 自己动作触发的 need_input 丢掉导致卡死，故不实现；仅保留 `NotifyRouter` 按 (sid, kind, 指纹) 去重的独立限流。
+- **测试**：`live_view_test.py` 59 项（新增：工具截图/播报搭车图均为纯 Image 无 Text、`_send_screenshot` 无 caption 参数、`_send_chat` 丢弃文本参数）；全量 730 项通过（含真实 KiraAI 加载 21、安装器 11）。
 
 ### v1.5.2（YGO 里侧卡分区修复 + 播报附图语义重做）
 
