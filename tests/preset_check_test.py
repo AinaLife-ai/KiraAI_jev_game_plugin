@@ -128,6 +128,26 @@ def main():
     check("check_presets tool text", "合法 1 套" in out_txt and "移除 1 套" in out_txt
           and "恢复" in out_txt, out_txt[:240])
 
+    print("== check_deck_zones parsing for user decks ==")
+    orig_probe = pc._probe_zones
+    orig_choose = pc.choose_transport
+    try:
+        pc.choose_transport = lambda h, p, timeout=6.0: ("direct", "")
+        pc._probe_zones = lambda z, h, p, tr, timeout=6.0: ("banned", "type=1 card=73628505")
+        r = pc.check_deck_zones({"main": ["46986414"] * 40, "extra": [], "side": []}, "s1.ygo233.com:233")
+        check("user deck banned parsed", r.get("status") == "banned" and r.get("card_id") == 73628505
+              and r.get("error_type") == 1 and r.get("ok") is True, r)
+        pc._probe_zones = lambda z, h, p, tr, timeout=6.0: ("legal", "")
+        r = pc.check_deck_zones({"main": ["46986414"] * 40, "extra": [], "side": []}, "s1.ygo233.com:233")
+        check("user deck legal parsed", r.get("status") == "legal" and r.get("ok") is True, r)
+        pc._probe_zones = lambda z, h, p, tr, timeout=6.0: ("error", "timeout")
+        r = pc.check_deck_zones({"main": ["46986414"] * 40, "extra": [], "side": []}, "s1.ygo233.com:233")
+        check("user deck error parsed", r.get("status") == "error" and r.get("ok") is False
+              and "timeout" in r.get("error", ""), r)
+    finally:
+        pc._probe_zones = orig_probe
+        pc.choose_transport = orig_choose
+
     print("== plugin run_preset_check integration ==")
     with tempfile.TemporaryDirectory() as td_s:
         td = Path(td_s)

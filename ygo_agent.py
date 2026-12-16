@@ -344,13 +344,49 @@ def _remember_deck(plugin, deck_name: str) -> None:
             log.warning("remember ygo deck failed: %s", e)
 
 
+async def _check_deck_banlist(adapter, zones: dict, server: str) -> tuple[str, str]:
+    """Probe a user/bot-built deck against the live server banlist.
+
+    Returns (status, message) where status is legal | banned | unknown.
+    """
+    from . import ygo_preset_check
+    server = str(server or "").strip() or ygo_preset_check.DEFAULT_SERVER
+    try:
+        res = await asyncio.to_thread(ygo_preset_check.check_deck_zones, zones, server)
+    except Exception as e:  # noqa: BLE001
+        return "unknown", f"禁卡表检测异常：{e}"
+    status = str(res.get("status") or "error")
+    if status == "legal":
+        return "legal", f"已通过 {server} 禁卡表检测"
+    if status == "banned":
+        card_id = int(res.get("card_id") or 0)
+        etype = int(res.get("error_type") or 0)
+        cname = ""
+        if card_id > 0:
+            try:
+                crd = await asyncio.to_thread(adapter.find_cards, str(card_id), True, 1)
+                cards = (crd or {}).get("cards") or []
+                if cards:
+                    cname = str(cards[0].get("name") or "")
+            except Exception:  # noqa: BLE001
+                pass
+        labels = {1: "禁止/限制卡", 2: "OCG 限定卡", 3: "TCG 限定卡",
+                  4: "未知/不可用卡", 5: "卡数不正确"}
+        label = labels.get(etype, f"错误码 {etype}")
+        target = (f"{cname or '未知卡'}（卡密 {card_id}）" if card_id
+                  else "卡组数量/构成不合法")
+        return "banned", f"未通过 {server} 禁卡表检测（{label}）：{target}"
+    err = str(res.get("error") or "服务器不可达")
+    return "unknown", f"无法连接 {server} 完成禁卡表检测（{err}）"
+
+
 async def lifecycle(plugin, event, op: str, **kw) -> str:
     """Room/deck lifecycle operations (game_ygo tool)."""
     sid = event.sid
     op = (op or "").strip().lower()
     if op in ("install_bridge", "bridge_status", "check_presets"):
         return await _bridge_admin(plugin, op, sid, **kw)
-    read_only = op in ("decks", "show_deck", "build_deck", "rooms", "find_cards")
+    read_only = op in ("decks", "show_deck", "check_deck", "build_deck", "rooms", "find_cards")
     eng, adapter, err = await _ready_bridge(plugin, sid, start_loop=not read_only)
     if adapter is None:
         return err
@@ -386,6 +422,34 @@ async def lifecycle(plugin, event, op: str, **kw) -> str:
             return _fail("读取卡组失败", res, adapter)
         return format_deck_detail(res)
 
+    if op == "check_deck":
+        name = str(kw.get("deck") or kw.get("name") or "").strip()
+        if not name:
+            return "请提供卡组名（deck 参数，如 mydeck.ydk）。可先用 op=decks 查看。"
+        res = await asyncio.to_thread(adapter.get_deck, name)
+        if res.get("error") or not res.get("ok"):
+            return _fail("读取卡组失败", res, adapter)
+        zones = {"main": [], "extra": [], "side": []}
+        for zone in ("main", "extra", "side"):
+            for item in (res.get(zone) or []):
+                if isinstance(item, dict):
+                    cid = str(item.get("id") or "").strip()
+                    try:
+                        cnt = int(item.get("count") or 0)
+                    except (TypeError, ValueError):
+                        cnt = 0
+                    if cid and cnt > 0:
+                        zones[zone].extend([cid] * cnt)
+        server = str(getattr(plugin, "ygo_cfg", {}).get("ygo_server") or "")
+        status, msg = await _check_deck_banlist(adapter, zones, server)
+        prefix = (f"卡组 {res.get('name', name)}：主{res.get('main_count', len(zones['main']))}/"
+                  f"额外{res.get('extra_count', len(zones['extra']))}/副{res.get('side_count', len(zones['side']))}")
+        if status == "legal":
+            return f"{prefix}\n{msg}"
+        if status == "banned":
+            return f"{prefix}\n{msg}。请用 op=build_deck 删除/替换后进行修复。"
+        return f"{prefix}\n{msg}（已保留原卡组，未能完成在线检测）"
+
     if op == "build_deck":
         name = str(kw.get("name") or kw.get("deck") or "").strip()
         if not name:
@@ -413,6 +477,11 @@ async def lifecycle(plugin, event, op: str, **kw) -> str:
         problem = validate_deck(zones)
         if problem:
             return f"卡组未通过本地校验（未上传）：{problem}"
+        server = str(getattr(plugin, "ygo_cfg", {}).get("ygo_server") or "")
+        ban_status, ban_msg = await _check_deck_banlist(adapter, zones, server)
+        if ban_status == "banned":
+            return (f"卡组未通过禁卡表检测（未上传未保存）：{ban_msg}\n"
+                    "请用 op=find_cards 查替代卡，删除/替换该卡后再 build_deck。")
         res = await asyncio.to_thread(adapter.build_deck, name, zones, "")
         if not res.get("ok") or res.get("error"):
             return _fail("组卡失败", res, adapter)
@@ -421,6 +490,10 @@ async def lifecycle(plugin, event, op: str, **kw) -> str:
         if selected:
             _remember_deck(plugin, deck_name)
         note = "" if selected else f"\n（卡组已保存，但设为当前卡组失败：{getattr(adapter, 'last_error', '') or '桥拒绝'}）"
+        if ban_status == "legal":
+            note += "（" + ban_msg + "）"
+        elif ban_status == "unknown":
+            note += f"\n注意：{ban_msg}；对局时服务器仍会最终校验禁卡表。"
         return (f"卡组已保存：{deck_name}（{deck_summary(zones)}）"
                 + ("，并已设为当前卡组。" if selected else "。")
                 + note + "\n下一步：op=host 建房或 op=join 进房。")
@@ -554,7 +627,7 @@ async def lifecycle(plugin, event, op: str, **kw) -> str:
             return _fail("发送聊天失败", res, adapter)
         return f"已向房间发送：{message}"
 
-    return ("未知操作 %s。支持 install_bridge/bridge_status/check_presets/decks/show_deck/find_cards/build_deck/rooms/"
+    return ("未知操作 %s。支持 install_bridge/bridge_status/check_presets/decks/show_deck/check_deck/find_cards/build_deck/rooms/"
             "host/join/set_deck/ready/start/leave/surrender/chat。" % op)
 
 

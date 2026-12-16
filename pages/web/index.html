@@ -510,7 +510,8 @@ async function importDeck() {
     if (selected && r.name) el("ygo_deck").value = r.name;
     el("deck_status").textContent =
       `已导入 ${r.name}（主${r.main}/额外${r.extra}/副${r.side}）` +
-      (selected ? "，并设为当前默认卡组" : ("；" + (r.note || "未能设为当前卡组")));
+      (selected ? "，并设为当前默认卡组" : ("；" + (r.note || "未能设为当前卡组"))) +
+      (selected && r.note ? ("；" + r.note) : "");
   } catch (e) { el("deck_status").textContent = "导入失败: " + e; }
 }
 

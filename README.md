@@ -7,7 +7,7 @@
 - **零 VLM**：状态全部来自模拟器内存 / 真实引擎 / 游戏 mod；代码执行动作。
 - 可选：泰拉瑞亚（TerraBlind HTTP）、通用 HTTP 桥；mgba_http 适配器为实验性基础版（推荐 PyBoy）。
 
-> 版本 1.3.4：仓库根目录即插件根（符合 KiraAI v3.5.1 安装器布局）；真实 233 服兼容、卡组自建/保存/查看/在线导入、非法预设清理、233 禁卡表自动检测与全链路复检均已完成，详见文末折叠的「更新日志」。
+> 版本 1.3.5：仓库根目录即插件根（符合 KiraAI v3.5.1 安装器布局）；真实 233 服兼容、卡组自建/保存/查看/在线导入、非法预设清理、233 禁卡表自动检测（含自建卡组逐张标注）与全链路复检均已完成，详见文末折叠的「更新日志」。
 
 ---
 
@@ -46,7 +46,7 @@ Registered 4 hooks ...
 
 - 默认 `auto_decisions = false`：**不加载/不调用 Jev/laya，零自动下载**；引擎循环只负责缓存状态、阶段/房间事件与按需提醒主 LLM。
 - **游戏王**：主 LLM 用两个合并工具打完整场：
-  - `game_ygo`：`op=install_bridge/bridge_status` 一键装/启/查真实桥；`op=decks` 看卡组、`op=show_deck` 看卡组内容；`op=find_cards q=关键词或卡密 [exact=true] [limit=N]` 按简中卡名或卡密查卡；`op=build_deck` 支持 `.ydk` 文本、本机 `.ydk` 路径 `ydk_path`、在线 `.ydk` 直链 `ydk_url`、卡密列表、**卡名列表**（支持 `黑魔术师x3` 写法，保存并自动设为当前卡组）；`op=set_deck` 选卡组并持久化；`op=host`（`room` 留空自动命名）/`op=join`（`room` 留空=随机匹配）；`op=ready/start/leave/surrender/chat/rooms`；`op=check_presets` 立即检测 233 禁卡表并同步预设（后台每 7 天自动检查）。
+  - `game_ygo`：`op=install_bridge/bridge_status` 一键装/启/查真实桥；`op=decks` 看卡组、`op=show_deck` 看卡组内容；`op=find_cards q=关键词或卡密 [exact=true] [limit=N]` 按简中卡名或卡密查卡；`op=build_deck` 支持 `.ydk` 文本、本机 `.ydk` 路径 `ydk_path`、在线 `.ydk` 直链 `ydk_url`、卡密列表、**卡名列表**（支持 `黑魔术师x3` 写法，保存并自动设为当前卡组）；`op=set_deck` 选卡组并持久化；`op=host`（`room` 留空自动命名）/`op=join`（`room` 留空=随机匹配）；`op=ready/start/leave/surrender/chat/rooms`；`op=check_presets` 立即检测 233 禁卡表并同步预设（后台每 7 天自动检查）；`op=check_deck` 检查任意已有卡组禁卡表（build_deck/WebUI 导入会自动检查并标注不合法卡名+卡密）。
   - `game_ygo_duel`：`op=state`（默认带效果摘要，紧凑中文）、`op=act option=编号`（多选用 `option=编号1,编号2`，桥校验数量与合计）、`op=chain options=编号1,编号2`（先校验全部选项，再逐步按语义匹配执行，局面变化立即停下并返回现场）、`op=log`（公开事件 + 聊天，聊天明确标注不可信）。
 - **宝可梦**：主 LLM 用：
   - `game_play(game="pokemon_pyboy", goal="...")`
@@ -103,7 +103,7 @@ Registered 4 hooks ...
 ### 卡组管理（建/存/看/选/用）
 
 - 配置页「游戏王 · 网络对战 → 导入 / 组卡」：粘贴完整 `.ydk` 文本，或直接粘贴卡密/卡名列表（支持 `黑魔术师x3, 魔术师之杖x3, …`；额外/副卡组用 `#extra` / `!side`），或填本机 `.ydk` 路径，或填在线 `.ydk` 直链（http/https，raw 文本）→ 下载/校验、保存并设为当前默认卡组；「查看卡组列表」查看自己的卡组与桥内 15 套已通过 233 禁卡表筛选的内置预设。
-- 主 LLM：`game_ygo op=find_cards q=黑魔导` 或 `q=46986414` 查卡名/卡密/效果 → `op=build_deck name=mydeck main="黑魔术师x3,魔术师之杖x3,..."` 或给 `ydk` / `ydk_path` / `ydk_url`。本地校验主 40-60、额外/副 ≤15、同名 ≤3；禁限表由真实引擎最终校验。保存的新卡组会持久化在桥的 `Decks/` 目录并自动设为当前卡组（默认卡组写入插件配置）。
+- 主 LLM：`game_ygo op=find_cards q=黑魔导` 或 `q=46986414` 查卡名/卡密/效果 → `op=build_deck name=mydeck main="黑魔术师x3,魔术师之杖x3,..."` 或给 `ydk` / `ydk_path` / `ydk_url`。本地校验主 40-60、额外/副 ≤15、同名 ≤3；**上传前自动向当前服务器做真实禁卡表检测**，不合法直接拒绝保存并指出具体卡名+卡密（如「未通过禁卡表检测（禁止/限制卡）：星球改造（卡密 73628505）」）；WebUI 导入同样检测。`op=check_deck deck=xxx.ydk` 可随时检查任意已有卡组。保存的新卡组会持久化在桥的 `Decks/` 目录并自动设为当前卡组（默认卡组写入插件配置）。
 - `op=decks` 默认只列自己的卡组（含当前卡组标记），此时内置预设隐藏；还没有自建卡组时才展示 15 套合法预设作为初始推荐；`op=decks all=true` 才展开全部合法预设。上游不合 233 禁卡表的 49 套预设会被安装脚本删除并在旧安装启动时清理，不会出现在列表里。`op=show_deck` 查看内容，`op=set_deck` 选用并持久化；换卡组/退房/停引擎都会关闭桥侧房间，不会让内置 AI 接管。
 - **233 禁卡表自动检测**：桥安装后插件后台每 7 天（失败 6 小时后重试）对上游 64 套预设逐套做真实服务器卡组校验（4 并发，实测约 5–6 秒），结果缓存到桥目录 `preset_check.json`；新非法预设在 `out/Decks` 删除、重新合法预设在恢复，用户自建卡组不动；也可 `game_ygo op=check_presets` 立即检查，`game_ygo op=bridge_status` 查看上次结果。检测支持直连或环境代理（`YGO_PRESET_PROXY`/`http_proxy`/`https_proxy`）。
 
@@ -165,8 +165,8 @@ python3 tests/ygo_pokemon_test.py         # YGO 状态/问题构建 29 项
 python3 tests/pokemon_adapter_test.py     # Gen1 RAM 映射 + 真实 PyBoy 2.x 31 项
 python3 tests/consistency_check.py        # 前后端 schema/HTML/main 一致性 188 项
 python3 tests/webui_contract_test.py      # WebUI 路由/DOM/JS 语法/安全转义 28 项
-python3 tests/deck_api_test.py            # 组卡保存/查看/选卡/在线导入/预设清理 56 项
-python3 tests/preset_check_test.py        # 233 禁卡表自动检测/缓存/文件同步 24 项
+python3 tests/deck_api_test.py            # 组卡保存/查看/选卡/在线导入/禁卡检测/预设清理 61 项
+python3 tests/preset_check_test.py        # 233 禁卡表自动检测/自建卡检测/缓存/文件同步 27 项
 KIRAAI_ROOT=/path/to/KiraAI python3 tests/kira_real_load_test.py  # 真实 KiraAI v3.5.1 加载 21 项
 python3 tests/ygo_installer_test.py       # 桥安装器 11 项（需已安装桥目录，可用 YGO_TEST_BRIDGE_DIR）
 python3 tests/ygo_readiness_test.py       # 开箱链路/房间事件/轮询/注入 17 项
@@ -180,6 +180,13 @@ sh scripts/install_ygo_bridge.sh          # 从零一键安装真实桥并自测
 
 <details>
 <summary>点击展开更新日志（默认折叠）</summary>
+
+### v1.3.5（自建卡组禁卡表检测 + 标注具体卡）
+
+- **自建卡组同样检测并标注**：`build_deck`（卡名/卡密/.ydk/本机/在线）与 WebUI 导入在保存/选中前都会向当前服务器真实探测禁卡表；不合法直接拒绝保存/导入，并明确返回违规类型、**卡名 + 卡密**（例如「未通过禁卡表检测（禁止/限制卡）：星球改造（卡密 73628505）」）。
+- 新增 `game_ygo op=check_deck deck=xxx.ydk`：可检查任意已有用户卡组/内置预设（返回通过或具体不合法卡名+卡密）；服务器不可达时给出提示不阻塞保存（对局时服务器仍会最终校验）。
+- 进入房间被服务器 DECKERROR 拒绝时仍保留具体卡名（如「卡表限制（禁止卡）：星球改造」）。
+- **验证**：真实 233 实测自建合法卡组通过并建房、非法自建卡组在工具/WebUI/直连 host 三处均标注「星球改造（卡密 73628505）」；全量回归 612 项通过、WebUI 真浏览器 33 项通过。
 
 ### v1.3.4（233 禁卡表自动检测 + 性能/Token 复查）
 

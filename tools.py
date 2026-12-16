@@ -65,21 +65,21 @@ class GameYgo(BaseTool):
         "游戏王真实联机（默认公共服 s1.ygo233.com:233，无需 Jev/EDOPro）。"
         "【聊天收到房间号】用户发来房间号/房名（如「1234」「M#竞技」）时：立刻 op=join room=<原样> → op=ready → 房主 op=start，并告知用户对手名。"
         "桥未装先 op=install_bridge（bridge_status 查进度）；check_presets 手动检测 233 卡表（每 7 天自动检测）。"
-        "流程：decks 看自己的卡组(默认;all=true 含合法预设) / show_deck / find_cards(简中名或卡密) → "
-        "build_deck(ydk/ydk_url/ydk_path/卡名xN/卡密，自动保存设为当前) → host(空room自动命名) 或 join(空room随机匹配) → ready → 房主 start；对局用 game_ygo_duel。"
+        "流程：decks 看自己的卡组(默认;all=true 含合法预设) / show_deck / check_deck / find_cards(简中名或卡密) → "
+        "build_deck(ydk/ydk_url/ydk_path/卡名xN/卡密，自动做禁卡表检测并保存设为当前) → host(空room自动命名) 或 join(空room随机匹配) → ready → 房主 start；对局用 game_ygo_duel。"
     )
     parameters = {
         "type": "object",
         "properties": {
             "op": {
                 "type": "string",
-                "enum": ["install_bridge", "bridge_status", "check_presets", "decks", "show_deck", "find_cards", "build_deck", "rooms",
+                "enum": ["install_bridge", "bridge_status", "check_presets", "decks", "show_deck", "check_deck", "find_cards", "build_deck", "rooms",
                          "host", "join", "set_deck", "ready", "start", "leave", "surrender", "chat"],
-                "description": "decks 默认只看自己卡组(all=true 含合法预设)/show_deck/find_cards/build_deck/rooms；host/join/set_deck/ready/start/leave/surrender/chat；install_bridge/bridge_status/check_presets",
+                "description": "decks 默认只看自己卡组(all=true 含合法预设)/show_deck/check_deck(检查任意卡组禁卡表)/find_cards/build_deck/rooms；host/join/set_deck/ready/start/leave/surrender/chat；install_bridge/bridge_status/check_presets",
             },
             "all": {"type": "boolean", "description": "decks:true 时连同全部合法预设列出"},
             "room": {"type": "string", "description": "host/join 房间名；用户发来的房间号/房名请原样填入；host 留空自动命名，join 留空随机匹配"},
-            "deck": {"type": "string", "description": "卡组 .ydk 文件名（host/join/set_deck/show_deck）"},
+            "deck": {"type": "string", "description": "卡组 .ydk 文件名（host/join/set_deck/show_deck/check_deck）"},
             "name": {"type": "string", "description": "build_deck 卡组名；find_cards 兼容关键词"},
             "server": {"type": "string", "description": "YGOPro host:port（留空用配置/默认 s1.ygo233.com:233）"},
             "password": {"type": "string", "description": "房间密码；233 房名代码写在 room（如 M#房名）"},

@@ -34,6 +34,7 @@ kira_stubs.install()
 import mock_ygo_bridge as mock  # noqa: E402
 from jev_game_plugin.main import KiraGameAgentPlugin  # noqa: E402
 from jev_game_plugin import ygo_agent  # noqa: E402
+from jev_game_plugin import ygo_preset_check as pc  # noqa: E402
 from jev_game_plugin.ygo_ops import (  # noqa: E402
     format_deck_detail,
     format_decks,
@@ -96,6 +97,16 @@ def plain_main_list():
 
 
 async def main():
+    ban_state = {"status": "legal"}
+    orig_ban_check = pc.check_deck_zones
+
+    def fake_ban_check(zones, server=pc.DEFAULT_SERVER, timeout=6.0):
+        if ban_state["status"] == "banned":
+            return {"ok": True, "status": "banned", "server": server,
+                    "error_type": 1, "card_id": 46986414, "detail": "type=1 card=46986414"}
+        return {"ok": True, "status": "legal", "server": server, "detail": ""}
+
+    pc.check_deck_zones = fake_ban_check
     print("== deck formatting (user decks default; presets hidden/all; illegal filtered) ==")
     legal = sorted(preset_deck_names())
     illegal = sorted(removed_preset_names())
@@ -260,6 +271,26 @@ async def main():
         saved = json.loads(cfg_file.read_text(encoding="utf-8"))
         check("tool set_deck persisted config", saved["section_ygo"]["ygo_deck"] == "webui_names.ydk")
 
+        # 2b2) User-built / imported decks also get server banlist validation
+        #      with the offending card name + password.
+        ban_state["status"] = "banned"
+        out_ban = await ygo_agent.lifecycle(plugin, ev, "build_deck", name="illegal_user",
+                                            ydk=plain_main_list())
+        check("banned user build rejected with card name",
+              "未通过禁卡表检测" in out_ban and "Dark Magician" in out_ban and "46986414" in out_ban,
+              out_ban[:300])
+        check("banned user deck not saved", "illegal_user.ydk" not in mock.STATE.decks)
+        ban_import = await plugin.api_ygo_deck_import({"name": "illegal_import", "ydk": plain_main_list()})
+        check("banned WebUI import rejected with card name",
+              ban_import.get("ok") is False and "Dark Magician" in ban_import.get("error", "")
+              and "46986414" in ban_import.get("error", ""), ban_import)
+        out_chk_ban = await ygo_agent.lifecycle(plugin, ev, "check_deck", deck="webui_names.ydk")
+        check("check_deck reports illegal card",
+              "未通过" in out_chk_ban and "Dark Magician" in out_chk_ban, out_chk_ban[:300])
+        ban_state["status"] = "legal"
+        out_chk_ok = await ygo_agent.lifecycle(plugin, ev, "check_deck", deck="webui_names.ydk")
+        check("check_deck reports legal", "通过" in out_chk_ok and "未通过" not in out_chk_ok, out_chk_ok[:240])
+
         # 2c) Online deck import: fetch a raw .ydk over HTTP, reject HTML/non-http.
         tmp_txt = ygo_agent._fetch_deck_text_from_url(deck_url)
         check("online ydk fetched", "#main" in tmp_txt and "46986414" in tmp_txt)
@@ -328,6 +359,7 @@ async def main():
         await plugin._stop_engine(f"{ev.sid}::ygo_engine")
         check("deckroom2 closed after stop", "deckroom2" not in mock.STATE.rooms, str(list(mock.STATE.rooms)))
     finally:
+        pc.check_deck_zones = orig_ban_check
         await plugin.terminate()
         srv.shutdown()
         web_srv.shutdown()

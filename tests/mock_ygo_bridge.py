@@ -607,7 +607,10 @@ class YgoBridgeHandler(BaseHTTPRequestHandler):
                 cards = []
                 if q:
                     for cid, cname in CARD_IDS.items():
-                        ok = (cname == q if is_exact else q.lower() in cname.lower())
+                        if q.isdigit():
+                            ok = str(cid).lstrip("0") == q.lstrip("0")
+                        else:
+                            ok = (cname == q if is_exact else q.lower() in cname.lower())
                         if not ok:
                             continue
                         info = CARDS.get(cname, {})
@@ -618,7 +621,7 @@ class YgoBridgeHandler(BaseHTTPRequestHandler):
                             "atk": info.get("atk", 0), "def": info.get("def", 0),
                             "level": info.get("level", 0),
                         })
-                    if not is_exact:
+                    if not is_exact and not q.isdigit():
                         cards.sort(key=lambda c: (0 if c["name"].lower() == q.lower() else 1, len(c["name"]), c["name"]))
                 self._send(200, {"ok": True, "cards": cards[:limit]})
                 return

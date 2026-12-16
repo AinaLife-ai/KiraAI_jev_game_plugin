@@ -33,6 +33,7 @@ import mock_ygo_bridge as mock  # noqa: E402
 from jev_game_plugin.main import KiraGameAgentPlugin  # noqa: E402
 from jev_game_plugin.tools import build_tools_for  # noqa: E402
 from jev_game_plugin.ygo_ops import options_map  # noqa: E402
+from jev_game_plugin import ygo_preset_check as pc  # noqa: E402
 
 PASS = 0
 FAIL = 0
@@ -102,6 +103,9 @@ async def main() -> int:
     def snap():
         return adapter().get_state()
 
+    orig_ban = pc.check_deck_zones
+    pc.check_deck_zones = lambda zones, server=pc.DEFAULT_SERVER, timeout=6.0: {
+        "ok": True, "status": "legal", "server": server, "detail": ""}
     try:
         # ---- 1. decks ----------------------------------------------------
         out = await ygo("decks")
@@ -294,6 +298,7 @@ async def main() -> int:
         print(f"\n== {PASS} passed, {FAIL} failed ==")
         return 1 if FAIL else 0
     finally:
+        pc.check_deck_zones = orig_ban
         await plugin.terminate()
         srv.shutdown()
 

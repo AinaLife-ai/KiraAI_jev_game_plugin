@@ -166,6 +166,7 @@ game_ygo op=show_deck deck=mydeck.ydk             # 查看卡组内容（卡名/
 game_ygo op=decks                                 # 默认只看自己的卡组（无自建时才显示 15 套合法预设）
 game_ygo op=decks all=true                        # 连同全部合法内置预设一起看
 game_ygo op=check_presets                         # 立即检测 233 禁卡表并同步预设（后台每 7 天自动）
+game_ygo op=check_deck deck=mydeck.ydk            # 检查任意已有卡组的禁卡表（自建/预设均可）
 game_ygo op=set_deck deck=mydeck.ydk              # 选用并持久化为默认卡组
 ```
 配置页「游戏王 · 网络对战 → 导入 / 组卡」可直接粘贴 `.ydk` 文本、卡密/卡名列表（`名称xN`）、在线 `.ydk` 直链或填本机路径上传；导入后会保存到桥的 `Decks/`、设为当前默认卡组并写入插件配置，重启后仍保持。
@@ -177,7 +178,7 @@ game_ygo op=set_deck deck=mydeck.ydk              # 选用并持久化为默认�
 
 | 工具 | 用途 | 关键参数 |
 |---|---|---|
-| `game_ygo` | 卡组与房间生命周期 | `op`: `install_bridge` / `bridge_status` / `check_presets` / `decks` / `show_deck` / `find_cards` / `build_deck` / `rooms` / `host` / `join` / `set_deck` / `ready` / `start` / `leave` / `surrender` / `chat`；`room` `deck` `name` `server` `password` `mode` `main` `extra` `side` `ydk` `ydk_path` `ydk_url` `q` `limit` `all` `message` |
+| `game_ygo` | 卡组与房间生命周期 | `op`: `install_bridge` / `bridge_status` / `check_presets` / `decks` / `show_deck` / `check_deck` / `find_cards` / `build_deck` / `rooms` / `host` / `join` / `set_deck` / `ready` / `start` / `leave` / `surrender` / `chat`；`room` `deck` `name` `server` `password` `mode` `main` `extra` `side` `ydk` `ydk_path` `ydk_url` `q` `limit` `all` `message` |
 | `game_ygo_duel` | 对局信息与操作 | `op`: `state`（默认实时，紧凑）/ `act`（`option`=编号）/ `chain`（`options`=编号序列）/ `log`；`full`（全部选项+效果）、`refresh`（false 用缓存） |
 
 典型对话流程（用户："开一局游戏王，我要和你打"）：

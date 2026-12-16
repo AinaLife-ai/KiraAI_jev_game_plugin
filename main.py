@@ -1670,7 +1670,7 @@ class KiraGameAgentPlugin(BasePlugin):
                 )
             except Exception as e:  # noqa: BLE001
                 return {"ok": False, "error": f"读取 .ydk 文件失败: {e}"}
-        from .ygo_agent import _deck_zones, _fetch_deck_text_from_url, _resolve_card_names
+        from .ygo_agent import _check_deck_banlist, _deck_zones, _fetch_deck_text_from_url, _resolve_card_names
         if ydk_url and not ydk_text:
             try:
                 ydk_text = await asyncio.to_thread(_fetch_deck_text_from_url, ydk_url)
@@ -1690,17 +1690,26 @@ class KiraGameAgentPlugin(BasePlugin):
         problem = validate_deck(zones)
         if problem:
             return {"ok": False, "error": problem}
+        ban_status, ban_msg = await _check_deck_banlist(
+            adapter, zones, str(self.ygo_cfg.get("ygo_server") or ""))
+        if ban_status == "banned":
+            return {"ok": False, "error": ban_msg + "；请删除/替换该卡后重新导入"}
         res = await asyncio.to_thread(adapter.build_deck, name, zones, "")
         if not res.get("ok") or res.get("error"):
             return {"ok": False, "error": str(res.get("error") or "组卡失败")}
         deck_name = str(res.get("name") or name)
         selected = await asyncio.to_thread(adapter.set_deck, deck_name)
         note = ""
+        if ban_status == "legal":
+            note = ban_msg
+        elif ban_status == "unknown":
+            note = ban_msg + "；对局时服务器仍会最终校验禁卡表"
         if selected:
             self.remember_ygo_deck(deck_name)
         else:
             err_detail = str(getattr(adapter, "last_error", "") or "桥拒绝")
-            note = f"卡组已保存，但设为当前卡组失败：{err_detail}"
+            msg = f"卡组已保存，但设为当前卡组失败：{err_detail}"
+            note = (note + "；" + msg) if note else msg
         return {"ok": True, "name": deck_name, "main": len(zones.get("main", [])),
                 "extra": len(zones.get("extra", [])), "side": len(zones.get("side", [])),
                 "selected": bool(selected), "note": note}

@@ -146,12 +146,11 @@ def _next_room() -> str:
     return ("KP%02d%04d" % (n % 100, int(time.time() * 10) % 10000))[:18]
 
 
-def probe_deck(path: Path, host: str, port: int, transport, timeout: float = 6.0):
-    """Return ('legal'|'banned'|'error', detail)."""
+def _probe_zones(zones: dict, host: str, port: int, transport, timeout: float = 6.0):
+    """Return ('legal'|'banned'|'error', detail) for raw main/extra/side ids."""
+    if not zones.get("main"):
+        return ("error", "empty deck")
     try:
-        zones = _read_deck(path)
-        if not zones["main"]:
-            return ("error", "empty deck")
         kind, value = transport
         if kind == "proxy":
             s = _open_proxy(value, host, port, timeout)
@@ -225,6 +224,58 @@ def probe_deck(path: Path, host: str, port: int, transport, timeout: float = 6.0
                 pass
     except Exception as e:  # noqa: BLE001
         return ("error", f"{type(e).__name__}: {str(e)[:120]}")
+
+
+def probe_deck(path: Path, host: str, port: int, transport, timeout: float = 6.0):
+    """Return ('legal'|'banned'|'error', detail)."""
+    try:
+        zones = _read_deck(path)
+    except Exception as e:  # noqa: BLE001
+        return ("error", f"{type(e).__name__}: {str(e)[:120]}")
+    return _probe_zones(zones, host, port, transport, timeout)
+
+
+def _int_zones(zones: dict) -> dict:
+    out = {}
+    for zone in ("main", "extra", "side"):
+        vals = []
+        for raw in (zones.get(zone) or []):
+            try:
+                vals.append(int(raw))
+            except (TypeError, ValueError):
+                continue
+        out[zone] = vals
+    return out
+
+
+def check_deck_zones(zones: dict, server: str = DEFAULT_SERVER, timeout: float = 6.0):
+    """Validate a user/bot-built deck against the live server banlist.
+
+    Returns {ok, status: legal|banned|error, card_id, error_type, detail, server}.
+    """
+    z = _int_zones(zones)
+    host, port = _parse_server(server)
+    transport = choose_transport(host, port, timeout=min(4.0, timeout))
+    if transport[0] == "error":
+        return {"ok": False, "status": "error", "error": f"无法连接 {server}：{transport[1]}",
+                "server": server}
+    status, detail = _probe_zones(z, host, port, transport, timeout)
+    if status == "error" and transport[0] == "proxy":
+        try:
+            s = _open_direct(host, port, timeout)
+            s.close()
+            status, detail = _probe_zones(z, host, port, ("direct", ""), timeout)
+        except Exception:  # noqa: BLE001
+            pass
+    if status == "legal":
+        return {"ok": True, "status": "legal", "server": server, "detail": ""}
+    if status == "banned":
+        import re
+        m = re.match(r"type=(\d+) card=(\d+)", detail)
+        return {"ok": True, "status": "banned", "server": server,
+                "error_type": int(m.group(1)) if m else 0,
+                "card_id": int(m.group(2)) if m else 0, "detail": detail}
+    return {"ok": False, "status": "error", "error": detail, "server": server}
 
 
 # ---- cache + reconciliation ----------------------------------------------
