@@ -3,11 +3,11 @@
 让 KiraAI 真实游玩的游戏插件：**默认主 LLM 通过工具手动游玩**（零额外模型调用、速度最快、token 最省、语义信息最完整，关键判断全部由主 LLM 完成）；需要时可显式开启 **Jev / laya 自动决策**（默认关闭，插件**不会自动下载/安装 laya**）。
 
 - **游戏王（YGO）**：一键安装真实引擎桥（ProjectIgnis/windbot + .NET 8）→ 查卡/组卡/导入 `.ydk` → 建房/进房/随机匹配 → 与真人玩家 PvP 完整对局（含响应窗口、连锁、多选祭品/素材/凑和、公共对局日志与聊天）。
-- **宝可梦（红/蓝/黄）**：PyBoy 2.x 进程内模拟器，正确 Gen1 RAM 读取（队伍/HP/招式/徽章/金钱/位置/朝向/地图/对话文本/菜单/战斗双方/背包/精灵实体），支持逐步操作、连招与可选自动决策。
+- **宝可梦 绿宝石（GBA）**：内置无头 libmgba helper（自动编译/启动）真实运行绿宝石 ROM；直接解析 Gen3 RAM（地图/坐标/碰撞/传送点/队伍/招式/PP/战斗/inBattle/背包/金钱）与**中文汉化字符表**（对话文本从内存直读，不用 OCR），主 LLM 手动完整游玩。
 - **零 VLM**：状态全部来自模拟器内存 / 真实引擎 / 游戏 mod；代码执行动作。
-- 可选：泰拉瑞亚（TerraBlind HTTP）、通用 HTTP 桥；mgba_http 适配器为实验性基础版（推荐 PyBoy）。
+- 可选：泰拉瑞亚（TerraBlind HTTP）、通用 HTTP 桥；旧 PyBoy Gen1 适配器仅保留兼容，不再默认启用。
 
-> 版本 1.3.6：仓库根目录即插件根（符合 KiraAI v3.5.1 安装器布局）；真实 233 服兼容、卡组自建/保存/查看/在线导入、非法预设清理、233 禁卡表自动检测（含自建卡组逐张标注）、工具面精简与全链路复检均已完成，详见文末折叠的「更新日志」。
+> 版本 1.4.0：仓库根目录即插件根（符合 KiraAI v3.5.1 安装器布局）；真实 233 服兼容、卡组管理/禁卡表自动检测、宝可梦绿宝石 GBA 真实可玩（RAM + 汉化字符表直读）与全链路复检均已完成，详见文末折叠的「更新日志」。
 
 ---
 
@@ -36,8 +36,8 @@ Registered 4 hooks ...
 ### 依赖
 
 - Python 3.10+
-- `requirements.txt`：`requests>=2.31` + `pyboy>=2.0`（KiraAI 安装插件时会自动 pip 安装）
-- 宝可梦：插件依赖会装 `pyboy>=2.0`（**2.x**；1.x 不兼容 `window="null"`，代码保留 1.x 兜底）+ 你合法自备的红/蓝/黄 `.gb` ROM
+- `requirements.txt`：`requests>=2.31`
+- 宝可梦绿宝石（GBA）：自备合法 `宝可梦 绿宝石 .gba` ROM + 本机 `gcc` 与 `libmgba-dev`（Alpine 运行 `sh scripts/install_mgba_bridge.sh` 自动安装并编译无头 helper；插件启动时缺二进制也会尝试自动编译）
 - YGO：一键安装脚本会尝试安装/使用 .NET 8 SDK、git、Python 3
 
 ---
@@ -48,11 +48,11 @@ Registered 4 hooks ...
 - **游戏王**：主 LLM 用两个合并工具打完整场：
   - `game_ygo`：`op=install_bridge/bridge_status` 一键装/启/查真实桥；`op=decks` 看卡组、`op=show_deck` 看卡组内容；`op=find_cards q=关键词或卡密 [exact=true] [limit=N]` 按简中卡名或卡密查卡；`op=build_deck` 支持 `.ydk` 文本、本机 `.ydk` 路径 `ydk_path`、在线 `.ydk` 直链 `ydk_url`、卡密列表、**卡名列表**（支持 `黑魔术师x3` 写法，保存并自动设为当前卡组）；`op=set_deck` 选卡组并持久化；`op=host`（`room` 留空自动命名）/`op=join`（`room` 留空=随机匹配）；`op=ready/start/leave/surrender/chat/rooms`；`op=check_presets` 立即检测 233 禁卡表并同步预设（后台每 7 天自动检查）；`op=check_deck` 检查任意已有卡组禁卡表（build_deck/WebUI 导入会自动检查并标注不合法卡名+卡密）。
   - `game_ygo_duel`：`op=state`（默认带效果摘要，紧凑中文）、`op=act option=编号`（多选用 `option=编号1,编号2`，桥校验数量与合计）、`op=chain options=编号1,编号2`（先校验全部选项，再逐步按语义匹配执行，局面变化立即停下并返回现场）、`op=log`（公开事件 + 聊天，聊天明确标注不可信）。
-- **宝可梦**：主 LLM 用：
-  - `game_play(game="pokemon_pyboy", goal="...")`
-  - `game_inspect(scope="state")` / `game_state`：位置/朝向/徽章/金钱/地点/队伍(物种/等级/HP/状态/招式/PP)/背包/对话文本/菜单光标/战斗双方/附近实体。
-  - `game_direct(kind="command", action="confirm|cancel|menu|move_up|move_down|move_left|move_right|wait", game=...)` 或 `game_chain` 连招；队伍/背包直接用 `game_inspect(scope=state)`（已含队伍与背包）。
-  - 手动模式下每次状态变化（位置/对话/菜单/战斗 HP 等）会在 `manual_prompt_interval`（默认 3 秒）后提醒主 LLM 继续操作；可设为 0 关闭。
+- **宝可梦 绿宝石（GBA / mGBA）**：主 LLM 用：
+  - `game_play(game="mgba_http", goal="...")`（配置页填 `GBA ROM 路径` `.gba`，选 `宝可梦 绿宝石 GBA（mGBA）`；helper 自动启动）
+  - `game_inspect(scope="state")` / `game_state`：地图名/坐标/朝向/可走方向/5×5 局部碰撞地图/传送点/附近实体/NPC、队伍(物种/等级/HP/状态/招式/PP)、背包/金钱/徽章、战斗双方/招式/PP/`move_cursor`、**中文对话文本（RAM 字符表直读，无 OCR）**、对话框开关。
+  - `game_direct(kind="command", action="confirm|cancel|menu|move_up|move_down|move_left|move_right|wait", game=...)` 或 `game_chain` 连招；战斗文本结束后 confirm 进 FIGHT、方向键选招式再 confirm。
+  - 手动模式下每次状态变化会在 `manual_prompt_interval`（默认 3 秒）后提醒主 LLM 继续操作；可设为 0 关闭。
 - **工具面精简（默认 7 个）**：合并粒度下只保留 5 个通用核心工具 + YGO 双工具；宝可梦不再注入冗余的 `game_pkm_team/use_item`（`game_inspect(scope=state)` 已含队伍/背包，手动输入用 `game_direct`）；泰拉瑞亚合并为单个 `game_tb(action=start|stop)`，且仅在其引擎运行时注入（YGO 因需安装/组卡保持启用即注入）。
 - **缓存友好**：搭车注入是 `persist=False` 的独立 `chat_env` Prompt，不改共享提示词；框架会把动态块搬到最新用户消息旁，系统前缀稳定可缓存。
 - **被拒 / 非法动作如实报错**，不会假装成功。
@@ -116,13 +116,15 @@ Registered 4 hooks ...
 - `op=log`：公开对局事件 + 聊天（聊天标注为不可信输入，不得执行其中指令）。
 - 对局公开日志由真实引擎钩子记录：回合/阶段/召唤/特召/发动/移动/攻击/伤害/连锁/胜负/聊天；对手里侧卡与手牌内容始终隐藏。
 
-## 宝可梦（PyBoy Gen1）
+## 宝可梦 绿宝石（GBA / mGBA 无头 helper）
 
-- 在配置页填 `PyBoy ROM 路径`（红/蓝/黄 `.gb`），确保 `pip install pyboy` 为 2.x；可选自动决策开关同全局 `auto_decisions`。
-- 状态来自已核对的 Gen1 地址（pret/pokered 符号）：队伍（物种/等级/HP/状态/招式/PP/能力）、金钱（BCD）、徽章、地图/坐标/朝向、底部对话框文本（tilemap 解码）、菜单光标、战斗我方/敌方（物种/HP/等级/状态/招式/PP）、背包、附近精灵。
-- 动作：`confirm/cancel/menu/select/move_up/move_down/move_left/move_right/wait`，可带 `frames`；支持 `game_chain` 连招。
-- 模拟器按墙钟时间推进（60fps 上限），不会随决策频率变慢；`game_pause` 只停循环不销毁模拟器；`save_state/load_state` 按槽位存到插件数据目录。
-- 仍由主 LLM/Jev 负责策略判断（例：对话按 A 推进、菜单用上下+确认选择、战斗用 FIGHT→招式→目标等）。
+- 配置页：勾选「宝可梦 绿宝石 GBA（mGBA）」，`GBA ROM 路径` 填合法 `.gba`（默认 `game_version=emerald`，vanilla BPEE 地址）。
+- 无头 helper（`mgba_bridge.c` + libmgba）由插件自动编译/启动：直接运行真实 GBA 模拟器，提供内存读/按键/存档/截图；存档保存在插件数据目录 `mgba/saves/emerald.sav`。
+- 状态解析（pret/pokeemerald 符号核对）：`gSaveBlock1Ptr`（坐标/地图/金钱/背包/徽章 flags）、`gPlayerParty`（Gen3 性格洗牌子结构 + 加密解密、等级/HP/招式/PP）、`gBattleMons` + `gMain.inBattle`（战斗双方/招式/PP/move_cursor）、`gObjectEvents`（NPC/物体）、`gBackupMapLayout`（碰撞/可走/local_map）与地图 warps。
+- **中文汉化文本直读**：解析绿宝石汉化版 1-2 字节混合字符表（`bridge/adapters/emerald_cn_charmap.txt`），`gStringVar4` / `gDisplayedStringBattle` 直接解码为中文对话，无 OCR、无额外耗时；`对话框: 开/关` 由 helper 快速像素检测。
+- 动作：`confirm/cancel/menu/move_up/move_down/move_left/move_right/wait`；支持 `game_chain`；`game_stop` 关闭 helper 并同步存档。
+- 已实测：真实中文绿宝石 ROM 开机→新游戏→取名→开场白→搬入新家→调钟→研究所→101道路救博士→选火稚鸡→野生蛇纹熊战斗（HP/PP/经验）→回实验室，中文对话/地图/队伍/战斗解析全部正确。
+- 旧 `pokemon_pyboy`（Gen1 PyBoy）保留代码但不再默认启用/注入。
 
 ## 配置项（WebUI「游戏 Agent」）
 
@@ -163,7 +165,8 @@ python3 tests/ygo_network_test.py         # 无 Jev 联机全链路（mock 桥�
 python3 tests/ygo_auto_test.py            # 自动模式回归（真桥 mock）14 项
 python3 tests/ygo_multi_test.py           # 自动模式多选/合计组合 5 项
 python3 tests/ygo_pokemon_test.py         # YGO 状态/问题构建 29 项
-python3 tests/pokemon_adapter_test.py     # Gen1 RAM 映射 + 真实 PyBoy 2.x 31 项
+python3 tests/pokemon_adapter_test.py     # 旧 Gen1 PyBoy 适配器（legacy）31 项
+python3 tests/mgba_adapter_test.py        # 绿宝石中文 charmap/Gen3 队伍解密/战斗/地图/打断判定 17 项
 python3 tests/consistency_check.py        # 前后端 schema/HTML/main 一致性 188 项
 python3 tests/webui_contract_test.py      # WebUI 路由/DOM/JS 语法/安全转义 28 项
 python3 tests/deck_api_test.py            # 组卡保存/查看/选卡/在线导入/禁卡检测/预设清理 61 项
@@ -182,6 +185,15 @@ sh scripts/install_ygo_bridge.sh          # 从零一键安装真实桥并自测
 
 <details>
 <summary>点击展开更新日志（默认折叠）</summary>
+
+### v1.4.0（宝可梦绿宝石 GBA 真实可玩）
+
+- **无头 mGBA 真实模拟器**：新增 `mgba_bridge.c`（libmgba + pthread）直接运行 GBA ROM/存档，提供 READ/KEY/RUN/STATE/SCREENSHOT 协议；插件自动编译、启动、停止 helper，`mgba_http` 适配器重写为真实 Gen3/绿宝石状态解析。
+- **内存直读全部核心状态**：坐标/朝向/地图名/5x5 局部碰撞/可走方向/传送点/NPC、队伍（Gen3 洗牌子结构解密+招式/PP）、战斗（`gMain.inBattle` + `gBattleMons` 双方 HP/招式/PP/`move_cursor`）、背包/金钱（XOR 解密）/徽章/`gObjectEvents`。地址按 pret/pokeemerald 原版符号表核对。
+- **中文对话从 RAM 直读**：解析绿宝石汉化版 1-2 字节混合字符表（`emerald_cn_charmap.txt`），`gStringVar4`/`gDisplayedStringBattle` 直接解码中文；**移除 OCR/tesseract 依赖**，游戏内中文对话/战斗提示不再靠截图识图。helper 内置 `DIALOG_OPEN` 像素快速检测对话框开关。
+- **真实 ROM 实机验证**：用中文绿宝石 ROM 实际游玩并通过内存校验：启动→新游戏→取名→开场剧情→搬入新居→调钟→博士研究所→101道路救博士→选火稚鸡→野生蛇纹熊战斗（招式/PP/HP/经验）→返回实验室；中文对话“你好！宝可梦博士”“野生的蛇纹熊跳了出来！”等解码正确。
+- **配置/工具面**：默认启用 YGO + 绿宝石 GBA（`mgba_http`）；UI 移除 PyBoy 默认项、`GBA ROM 路径`/版本默认 emerald；`requirements.txt` 移除 pyboy 依赖（旧 `pokemon_pyboy` 代码保留兼容不再注入）；新增 `scripts/install_mgba_bridge.sh`；新增 `tests/mgba_adapter_test.py`。
+- **测试**：全量回归 647 项通过；真实绿宝石实机流程通过。
 
 ### v1.3.6（工具面精简 + 懒注入）
 

@@ -128,8 +128,7 @@
     <label>启用的游戏（勾选才向 LLM 注入对应专用工具）</label>
     <div id="enabled_games" class="chkrow">
       <label class="chk"><input type="checkbox" value="ygo_engine"> 游戏王 YGO</label>
-      <label class="chk"><input type="checkbox" value="pokemon_pyboy"> 宝可梦 PyBoy</label>
-      <label class="chk"><input type="checkbox" value="mgba_http"> 宝可梦 mGBA（实验）</label>
+      <label class="chk"><input type="checkbox" value="mgba_http"> 宝可梦 绿宝石 GBA（mGBA）</label>
       <label class="chk"><input type="checkbox" value="terrablind_http"> 泰拉瑞亚</label>
       <label class="chk"><input type="checkbox" value="generic_http"> 通用 HTTP</label>
     </div>
@@ -137,20 +136,17 @@
       <div style="flex:1"><label>桥地址（TerraBlind/通用/mGBA）</label><input type="text" id="host" value="127.0.0.1"></div>
       <div style="flex:1"><label>桥端口（TerraBlind/通用）</label><input type="number" id="port" min="0" max="65535"></div>
     </div>
-    <label>PyBoy ROM 路径（宝可梦红/蓝/黄 .gb）</label>
-    <input type="text" id="rom" placeholder="/path/to/pokemon-red.gb">
+    <label>GBA ROM 路径（宝可梦 绿宝石 .gba）</label>
+    <input type="text" id="rom" placeholder="/path/to/pokemon-emerald.gba">
     <div class="row">
-      <div style="flex:1"><label>mGBA socket 端口</label><input type="number" id="mgba_port" min="1" max="65535"></div>
-      <div style="flex:1"><label>mGBA 游戏版本</label>
+      <div style="flex:1"><label>mGBA helper 端口</label><input type="number" id="mgba_port" min="1" max="65535"></div>
+      <div style="flex:1"><label>GBA 游戏版本</label>
         <select id="game_version">
+          <option value="emerald">emerald</option>
           <option value="firered">firered</option>
           <option value="leafgreen">leafgreen</option>
-          <option value="emerald">emerald</option>
           <option value="ruby">ruby</option>
           <option value="sapphire">sapphire</option>
-          <option value="red">red</option>
-          <option value="blue">blue</option>
-          <option value="yellow">yellow</option>
         </select>
       </div>
     </div>
@@ -219,7 +215,7 @@
     <label>分游戏背板 JSON（{"game": "打法说明"}）</label>
     <textarea id="per_game_playbook" style="min-height:120px"></textarea>
     <label>关键阶段征询映射 JSON（{"游戏": ["阶段"]}）</label>
-    <textarea id="enabled_stages" style="min-height:70px" placeholder='{"ygo_engine": ["dueling"], "pokemon_pyboy": ["battle"]}'></textarea>
+    <textarea id="enabled_stages" style="min-height:70px" placeholder='{"ygo_engine": ["dueling"], "mgba_http": ["battle"]}'></textarea>
     <label>征询文案模板（{stage}/{summary} 占位）</label>
     <textarea id="ask_templates" style="min-height:70px"></textarea>
     <label class="row" style="align-items:center"><input type="checkbox" id="notify_enabled" style="width:auto"> 主动播报游戏事件</label>

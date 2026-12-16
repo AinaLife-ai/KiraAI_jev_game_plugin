@@ -40,7 +40,9 @@ def create_adapter(game: str, cfg: dict) -> Optional[Any]:
         return MgbaSocketAdapter(
             host=cfg.get("host", "127.0.0.1"),
             port=int(cfg.get("mgba_port", 9999) or 9999),
-            game_version=cfg.get("game_version", "firered") or "firered",
+            game_version=cfg.get("game_version", "emerald") or "emerald",
+            rom=cfg.get("rom", "") or "",
+            data_dir=cfg.get("data_dir") or None,
         )
 
     if game == "ygo_engine":

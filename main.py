@@ -140,7 +140,7 @@ class KiraGameAgentPlugin(BasePlugin):
             "rom": b.get("rom", "") or "",
             "manual_prompt_interval": num(b.get("manual_prompt_interval"), 3.0),
             "mgba_port": int(num(b.get("mgba_port"), 9999, int) or 9999),
-            "game_version": b.get("game_version", "firered") or "firered",
+            "game_version": b.get("game_version", "emerald") or "emerald",
         }
         y = self._cfg.get("section_ygo", {}) or {}
         self.ygo_cfg = {
@@ -255,7 +255,7 @@ class KiraGameAgentPlugin(BasePlugin):
         cfg = dict(self.bridge_cfg)
         if game == "ygo_engine":
             cfg.update(self.ygo_cfg)
-        if game == "pokemon_pyboy":
+        if game in ("pokemon_pyboy", "mgba_http"):
             data_dir = self._plugin_data_dir()
             if data_dir:
                 cfg["data_dir"] = data_dir
@@ -266,7 +266,7 @@ class KiraGameAgentPlugin(BasePlugin):
         keys = {
             "ygo_engine": ("ygo_host", "ygo_port", "ygo_mode", "ygo_server", "ygo_deck", "ygo_password", "ygo_timeout"),
             "pokemon_pyboy": ("rom",),
-            "mgba_http": ("host", "port", "mgba_port", "game_version"),
+            "mgba_http": ("host", "port", "mgba_port", "game_version", "rom"),
             "terrablind_http": ("host", "port", "auto_reconnect"),
             "generic_http": ("host", "port", "auto_reconnect"),
         }.get(game, ("host", "port"))
@@ -703,14 +703,28 @@ class KiraGameAgentPlugin(BasePlugin):
         player = snap.get("player")
         if isinstance(player, dict):
             hp = player.get("hp_percent")
-            parts.append(f"血={hp}%" if hp is not None else f"玩家={player}")
+            if hp is not None:
+                parts.append(f"血={hp}%")
+            else:
+                bits = []
+                if player.get("cell"):
+                    bits.append(f"位置{player['cell'][0]},{player['cell'][1]}")
+                if player.get("facing"):
+                    bits.append(f"朝{player['facing']}")
+                if player.get("money") is not None:
+                    bits.append(f"钱{player['money']}")
+                party = player.get("party")
+                if isinstance(party, list) and party:
+                    bits.append(f"队伍{len(party)}只")
+                if bits:
+                    parts.append(" ".join(bits))
         world = snap.get("world")
         if isinstance(world, dict):
             m = world.get("map")
             if m:
                 parts.append(f"地图={m}")
         dialog = (snap.get("dialog") or "").strip()
-        if dialog:
+        if dialog and (snap.get("dialog_active") or snap.get("battle_active")):
             parts.append(f"文本=\"{dialog[:50]}\"")
         battle = snap.get("battle")
         if isinstance(battle, dict) and battle.get("active"):
@@ -771,8 +785,10 @@ class KiraGameAgentPlugin(BasePlugin):
                         + "\n请检查：1) 配置页『PyBoy ROM 路径』指向合法 .gb 红/蓝/黄 ROM；"
                         "2) 已安装 pyboy 2.x（pip install pyboy）；3) ROM 可读且完整。")
             if game == "mgba_http":
-                return ("mGBA 连接失败：" + (detail or "未知原因")
-                        + "\n请检查 mGBA Lua socket 是否在运行、桥地址/端口（默认 9999）与 game_version 配置。")
+                return ("宝可梦绿宝石（mGBA）启动失败：" + (detail or "未知原因")
+                        + "\n请检查：1) 配置页『GBA ROM 路径』指向合法绿宝石 .gba；"
+                        "2) libmgba-dev 与 gcc 可用（Alpine 可运行 scripts/install_mgba_bridge.sh 自动安装/编译 helper）；"
+                        "3) 端口（默认 9999）未被占用。")
             return f"游戏桥连接失败（{game}）：{detail or '目标不可达'}。请检查模拟器/引擎/mod 是否运行。"
         eng.set_playbook(self._playbook_for(game))
         if goal:
@@ -786,10 +802,15 @@ class KiraGameAgentPlugin(BasePlugin):
                     "host 建房（指定 room，留空自动命名；默认服务器 s1.ygo233.com:233）或 join 进房（留空随机匹配）→ "
                     "ready → 房主 start；对局用 game_ygo_duel op=state 看局面、op=act option=编号 操作、op=chain 连打。"
                     + (f" 当前目标：{goal}" if goal else ""))
-        if game == "pokemon_pyboy":
-            return ("宝可梦引擎已就绪（" + mode_text + "）。用 game_inspect(scope=state) 查看当前状态（位置/队伍/对话/战斗），"
+        if game == "mgba_http":
+            return ("宝可梦绿宝石（mGBA 无头模拟器）已就绪（" + mode_text + "）。"
+                    "先 game_inspect(scope=state) 看当前对话文本/位置/局部地图/可走方向/队伍/招式/战斗状态；"
                     "game_direct(kind=command, action=confirm|cancel|menu|move_up|move_down|move_left|move_right|wait) 操作，"
-                    "或 game_chain 连招；队伍/背包用 game_inspect(scope=state) 看。每步动作后会有需要操作的提示。"
+                    "或 game_chain 连招。每步动作后会有需要操作的提示。"
+                    + (f" 当前目标：{goal}" if goal else ""))
+        if game == "pokemon_pyboy":
+            return ("宝可梦 Gen1（旧 PyBoy 适配器）已就绪（" + mode_text + "）。"
+                    "推荐改用 mgba_http + 绿宝石 GBA ROM；用 game_inspect(scope=state) 查看状态。"
                     + (f" 当前目标：{goal}" if goal else ""))
         return f"已开始游玩 {game}（{mode_text}）" + (f"，目标：{goal}" if goal else "") + "。可用 game_state 查看实时情况。"
 
@@ -831,6 +852,8 @@ class KiraGameAgentPlugin(BasePlugin):
             f"模式: {'自动决策' if eng.auto_decision else '主 LLM 手动'}",
             f"目标: {eng.goal or '未设置'}",
         ]
+        if eng.game == "mgba_http":
+            parts.append("操作: confirm=A 确认/对话，cancel=B 返回，menu=START 菜单，方向键移动/选菜单；战斗文本结束后按 confirm 进入 FIGHT，方向键选招式后 confirm。")
         player = snap.get("player")
         if isinstance(player, dict):
             bits = []
@@ -849,22 +872,40 @@ class KiraGameAgentPlugin(BasePlugin):
                 lines = []
                 for i, mon in enumerate(party[:6], 1):
                     if isinstance(mon, dict):
+                        move_bits = []
+                        for mv in (mon.get("moves") or [])[:4]:
+                            if isinstance(mv, dict):
+                                move_bits.append(f"{mv.get('name', '?')} {mv.get('pp', '?')}")
                         lines.append(
                             f"#{i} {mon.get('species')} Lv{mon.get('level')} "
                             f"HP {mon.get('hp')}/{mon.get('max_hp')} 状态{mon.get('status', 0)}"
+                            + (f" 招式[{', '.join(move_bits)}]" if move_bits else "")
                         )
                 if lines:
                     parts.append("队伍:\n" + "\n".join(lines))
         world = snap.get("world")
         if isinstance(world, dict):
             bits = []
-            for k in ("location", "map", "name"):
+            for k in ("location", "name"):
                 if world.get(k):
                     bits.append(f"{k}={world[k]}")
+            if world.get("map"):
+                bits.append(f"map={world['map']}")
+            if world.get("layout_id") is not None:
+                bits.append(f"layout={world['layout_id']}")
+            if world.get("region") is not None:
+                bits.append(f"region={world['region']}")
             if world.get("walkable"):
                 bits.append("可走=" + ",".join(k for k, v in world["walkable"].items() if v))
             if bits:
                 parts.append("世界: " + " ".join(bits))
+            if world.get("local_map"):
+                parts.append("局部地图(5x5, @=我 .=可走 #=阻挡):\n" + "\n".join(world["local_map"]))
+            if world.get("warps"):
+                ws = [f"({w.get('x')},{w.get('y')})->{w.get('map_group')}-{w.get('map_num')}"
+                      for w in world["warps"][:6] if isinstance(w, dict)]
+                if ws:
+                    parts.append("传送点: " + ", ".join(ws))
         battle = snap.get("battle")
         if isinstance(battle, dict) and battle.get("active"):
             me = battle.get("player") or {}
@@ -873,7 +914,9 @@ class KiraGameAgentPlugin(BasePlugin):
                 "战斗: " + json.dumps({
                     "我方": {k: me.get(k) for k in ("species", "level", "hp", "max_hp", "status", "moves", "pp")},
                     "敌方": {k: en.get(k) for k in ("species", "level", "hp", "max_hp", "status", "moves")},
-                }, ensure_ascii=False)[:600]
+                    "move_cursor": battle.get("move_cursor", 0),
+                    "is_trainer": bool(battle.get("is_trainer")),
+                }, ensure_ascii=False)[:700]
             )
         elif snap.get("battle_active"):
             parts.append("战斗: 进行中")
@@ -881,15 +924,21 @@ class KiraGameAgentPlugin(BasePlugin):
         if isinstance(menu, dict) and menu:
             parts.append("菜单: " + json.dumps(menu, ensure_ascii=False))
         dialog = (snap.get("dialog") or "").strip()
-        if dialog:
-            parts.append(f"当前文本: {dialog[:200]}")
+        if dialog and (snap.get("dialog_active") or snap.get("battle_active")):
+            parts.append(f"当前文本: {dialog[:350]}")
         if snap.get("dialog_active") is not None:
             parts.append(f"对话框: {'开' if snap.get('dialog_active') else '关'}")
         bag = (player or {}).get("bag") if isinstance(player, dict) else None
         if bag:
             parts.append("背包: " + ", ".join(f"{b.get('name')}x{b.get('qty')}" for b in bag[:12]))
         if snap.get("entities"):
-            parts.append(f"附近实体: {len(snap['entities'])} 个")
+            ents = []
+            for e in snap["entities"][:5]:
+                if isinstance(e, dict):
+                    cell = e.get("cell") or [0, 0]
+                    ents.append(f"#{e.get('local_id', '?')}@({cell[0]},{cell[1]})"
+                                + (f"朝{e.get('facing')}" if e.get("facing") else ""))
+            parts.append(f"附近实体: {len(snap['entities'])} 个" + (" [" + ", ".join(ents) + "]" if ents else ""))
         recent = eng.recent_decisions[-3:]
         if recent:
             parts.append("最近决策: " + "; ".join(str(d.get("action") or d.get("goal")) for d in recent))
@@ -1276,6 +1325,11 @@ class KiraGameAgentPlugin(BasePlugin):
             loc = world.get("location") or world.get("map")
             if loc:
                 parts.append(f"地点={loc}")
+            walk = world.get("walkable")
+            if isinstance(walk, dict):
+                dirs = [k for k, v in walk.items() if v]
+                if dirs:
+                    parts.append("可走=" + ",".join(dirs))
         battle = snap.get("battle")
         if isinstance(battle, dict) and battle.get("active"):
             me = battle.get("player") or {}
@@ -1292,7 +1346,7 @@ class KiraGameAgentPlugin(BasePlugin):
         if isinstance(menu, dict) and menu:
             parts.append(f"光标={menu.get('cursor', '?')}/{menu.get('max', '?')} 招式index={menu.get('move_index', '?')}")
         dialog = (snap.get("dialog") or "").strip()
-        if dialog:
+        if dialog and (snap.get("dialog_active") or snap.get("battle_active")):
             parts.append(f"文本=\"{dialog[:80]}\"")
         game = snap.get("game")
         if isinstance(game, dict):
@@ -1440,13 +1494,33 @@ class KiraGameAgentPlugin(BasePlugin):
         """Detect if the game state changed unexpectedly between chain steps."""
         g_old = (old_state.get("game") or {}) if isinstance(old_state, dict) else {}
         g_new = (new_state.get("game") or {}) if isinstance(new_state, dict) else {}
-        # Interruption signals: phase/turn/LP/field changed.
-        return (g_old.get("phase") != g_new.get("phase")
-                or g_old.get("turn") != g_new.get("turn")
-                or g_old.get("my_lp") != g_new.get("my_lp")
-                or g_old.get("op_lp") != g_new.get("op_lp")
-                or len(g_old.get("field_my", [])) != len(g_new.get("field_my", []))
-                or len(g_old.get("field_op", [])) != len(g_new.get("field_op", [])))
+        # YGO interruption signals: phase/turn/LP/field changed.
+        if any(k in g_old or k in g_new for k in (
+                "phase", "turn", "my_lp", "op_lp", "field_my", "field_op")):
+            return (g_old.get("phase") != g_new.get("phase")
+                    or g_old.get("turn") != g_new.get("turn")
+                    or g_old.get("my_lp") != g_new.get("my_lp")
+                    or g_old.get("op_lp") != g_new.get("op_lp")
+                    or len(g_old.get("field_my", [])) != len(g_new.get("field_my", []))
+                    or len(g_old.get("field_op", [])) != len(g_new.get("field_op", [])))
+        # Generic / Emerald: battle start, map change, or party HP/status change.
+        if isinstance(old_state, dict) and isinstance(new_state, dict):
+            ob = bool((old_state.get("battle") or {}).get("active"))
+            nb = bool((new_state.get("battle") or {}).get("active"))
+            if ob != nb:
+                return True
+            ow = old_state.get("world") or {}
+            nw = new_state.get("world") or {}
+            if isinstance(ow, dict) and isinstance(nw, dict):
+                if (ow.get("map_key"), ow.get("map")) != (nw.get("map_key"), nw.get("map")):
+                    return True
+            op = ((old_state.get("player") or {}).get("party") or [])
+            np = ((new_state.get("player") or {}).get("party") or [])
+            sig = lambda xs: [(m.get("species"), m.get("level"), m.get("hp"), m.get("status"))
+                              for m in xs if isinstance(m, dict)]
+            if sig(op) != sig(np):
+                return True
+        return False
 
     @register.tool(
         name="game_control",

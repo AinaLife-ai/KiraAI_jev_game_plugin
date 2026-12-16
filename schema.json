@@ -142,9 +142,6 @@
                     "ygo_engine": [
                         "dueling"
                     ],
-                    "pokemon_pyboy": [
-                        "battle"
-                    ],
                     "mgba_http": [
                         "battle"
                     ],
@@ -172,7 +169,6 @@
                 "type": "multi_select",
                 "name": "启用的游戏（按需注入对应工具）",
                 "options": [
-                    "pokemon_pyboy",
                     "mgba_http",
                     "ygo_engine",
                     "terrablind_http",
@@ -180,9 +176,9 @@
                 ],
                 "default": [
                     "ygo_engine",
-                    "pokemon_pyboy"
+                    "mgba_http"
                 ],
-                "hint": "勾选的游戏才注入专用工具：YGO 启用即注入 game_ygo/game_ygo_duel；其他游戏仅在其运行时注入（宝可梦直接用通用工具 game_inspect/game_direct，无需专用工具）"
+                "hint": "勾选的游戏才注入专用工具：YGO 启用即注入 game_ygo/game_ygo_duel；其他游戏仅在其运行时注入；宝可梦绿宝石(GBA)用通用工具 game_inspect/game_direct。"
             },
             "stop_keywords": {
                 "type": "list",
@@ -229,9 +225,9 @@
             },
             "rom": {
                 "type": "string",
-                "name": "PyBoy ROM 路径",
+                "name": "GBA ROM 路径（宝可梦绿宝石）",
                 "default": "",
-                "hint": "宝可梦红/蓝/黄 .gb ROM 的本地路径（合法自备 ROM）；game_play(pokemon_pyboy) 前必须配置"
+                "hint": "宝可梦绿宝石 .gba ROM 的本地路径（合法自备 ROM）；game_play(mgba_http) 前必须配置"
             },
             "manual_prompt_interval": {
                 "type": "float",
@@ -244,23 +240,20 @@
                 "type": "integer",
                 "name": "mGBA socket 端口",
                 "default": 9999,
-                "hint": "mGBA Lua socket 端口（默认 9999）"
+                "hint": "插件自动启动的无头 mGBA helper 端口（默认 9999；也可复用已在监听的 helper）"
             },
             "game_version": {
                 "type": "enum",
                 "name": "mGBA 游戏版本",
-                "default": "firered",
+                "default": "emerald",
                 "options": [
+                    "emerald",
                     "firered",
                     "leafgreen",
-                    "emerald",
                     "ruby",
-                    "sapphire",
-                    "red",
-                    "blue",
-                    "yellow"
+                    "sapphire"
                 ],
-                "hint": "mGBA 适配器读取内存所用的游戏版本"
+                "hint": "mGBA 状态地址版本（默认 emerald；vanilla BPEE 地址）"
             }
         }
     },
@@ -323,7 +316,7 @@
                 "type": "json",
                 "name": "分游戏背板",
                 "default": {},
-                "hint": "{\"pokemon_pyboy\": \"...\", \"ygo_engine\": \"...\"} 每游戏一段话：怎么玩、目标、禁忌。加内容不写代码"
+                "hint": "{\"mgba_http\": \"...\", \"ygo_engine\": \"...\"} 每游戏一段话：怎么玩、目标、禁忌。加内容不写代码"
             }
         }
     },

@@ -9,3 +9,6 @@ dist/
 node_modules/
 bin/
 obj/
+
+# compiled native helper
+bridge/adapters/mgba_bridge
