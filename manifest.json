@@ -1,7 +1,7 @@
 {
     "plugin_id": "KiraAI_jev_game_plugin",
     "display_name": "Kira Jev Game",
-    "version": "1.3.2",
+    "version": "1.3.3",
     "author": "znq19",
     "description": "让 KiraAI 真实游玩任意游戏：默认主 LLM 通过工具手动游玩（速度最快、token 最省、语义完整、关键判断由主 LLM 做）；游戏王支持一键安装真实引擎桥+公共服/自建服 PvP 对战（查卡/按卡名或 .ydk 组卡导入/建房进房随机匹配/完整对局/公共日志），宝可梦支持 PyBoy 2.x 红蓝黄（RAM 状态/对话解码/队伍/战斗/背包/菜单/按键与连招）；可选 Jev/laya 自动决策（默认关闭，不自动下载）。",
     "core_version": ">=2.33.1",

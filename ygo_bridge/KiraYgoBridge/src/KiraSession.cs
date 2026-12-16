@@ -510,7 +510,7 @@ namespace WindBot.Game.Kira
             deckPath = null;
             if (string.IsNullOrWhiteSpace(deck))
             {
-                string fallback = Path.Combine(Program.AssetPath ?? "", "Decks", "AI_BlueEyes.ydk");
+                string fallback = Path.Combine(Program.AssetPath ?? "", "Decks", "AI_DarkMagician.ydk");
                 if (File.Exists(fallback)) deckPath = fallback;
                 return null;
             }

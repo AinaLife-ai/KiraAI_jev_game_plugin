@@ -7,7 +7,7 @@
 - **零 VLM**：状态全部来自模拟器内存 / 真实引擎 / 游戏 mod；代码执行动作。
 - 可选：泰拉瑞亚（TerraBlind HTTP）、通用 HTTP 桥；mgba_http 适配器为实验性基础版（推荐 PyBoy）。
 
-> 版本 1.3.2：仓库根目录即插件根（符合 KiraAI v3.5.1 安装器布局）；真实 233 服兼容、卡组自建/保存/查看/在线导入与全链路复检均已完成，详见文末「更新日志」。
+> 版本 1.3.3：仓库根目录即插件根（符合 KiraAI v3.5.1 安装器布局）；真实 233 服兼容、卡组自建/保存/查看/在线导入、非法预设清理与全链路复检均已完成，详见文末折叠的「更新日志」。
 
 ---
 
@@ -102,9 +102,9 @@ Registered 4 hooks ...
 
 ### 卡组管理（建/存/看/选/用）
 
-- 配置页「游戏王 · 网络对战 → 导入 / 组卡」：粘贴完整 `.ydk` 文本，或直接粘贴卡密/卡名列表（支持 `黑魔术师x3, 魔术师之杖x3, …`；额外/副卡组用 `#extra` / `!side`），或填本机 `.ydk` 路径，或填在线 `.ydk` 直链（http/https，raw 文本）→ 下载/校验、保存并设为当前默认卡组；「查看卡组列表」查看桥内 66 套预设与自己的卡组。
+- 配置页「游戏王 · 网络对战 → 导入 / 组卡」：粘贴完整 `.ydk` 文本，或直接粘贴卡密/卡名列表（支持 `黑魔术师x3, 魔术师之杖x3, …`；额外/副卡组用 `#extra` / `!side`），或填本机 `.ydk` 路径，或填在线 `.ydk` 直链（http/https，raw 文本）→ 下载/校验、保存并设为当前默认卡组；「查看卡组列表」查看自己的卡组与桥内 15 套已通过 233 禁卡表筛选的内置预设。
 - 主 LLM：`game_ygo op=find_cards q=黑魔导` 或 `q=46986414` 查卡名/卡密/效果 → `op=build_deck name=mydeck main="黑魔术师x3,魔术师之杖x3,..."` 或给 `ydk` / `ydk_path` / `ydk_url`。本地校验主 40-60、额外/副 ≤15、同名 ≤3；禁限表由真实引擎最终校验。保存的新卡组会持久化在桥的 `Decks/` 目录并自动设为当前卡组（默认卡组写入插件配置）。
-- `op=decks` 列出现有卡组（**自己的卡组与当前卡组优先显示**，不会因 60+ 预设被截断），`op=show_deck deck=xxx.ydk` 查看该卡组的卡名/数量/卡密，`op=set_deck deck=xxx.ydk` 选卡组并持久化为默认；`host/join` 可带 `deck`。换卡组/退房/停引擎都会正确关闭桥侧房间，不会让内置 AI 接管。
+- `op=decks` 默认只列自己的卡组（含当前卡组标记），此时内置预设隐藏；还没有自建卡组时才展示 15 套合法预设作为初始推荐；`op=decks all=true` 才展开全部合法预设。上游不合 233 禁卡表的 49 套预设会被安装脚本删除并在旧安装启动时清理，不会出现在列表里。`op=show_deck` 查看内容，`op=set_deck` 选用并持久化；换卡组/退房/停引擎都会关闭桥侧房间，不会让内置 AI 接管。
 
 ### 对局工具
 
@@ -164,7 +164,7 @@ python3 tests/ygo_pokemon_test.py         # YGO 状态/问题构建 29 项
 python3 tests/pokemon_adapter_test.py     # Gen1 RAM 映射 + 真实 PyBoy 2.x 31 项
 python3 tests/consistency_check.py        # 前后端 schema/HTML/main 一致性 188 项
 python3 tests/webui_contract_test.py      # WebUI 路由/DOM/JS 语法/安全转义 28 项
-python3 tests/deck_api_test.py            # 组卡保存/查看/选卡/在线导入/API 契约 43 项
+python3 tests/deck_api_test.py            # 组卡保存/查看/选卡/在线导入/预设清理 56 项
 KIRAAI_ROOT=/path/to/KiraAI python3 tests/kira_real_load_test.py  # 真实 KiraAI v3.5.1 加载 21 项
 python3 tests/ygo_installer_test.py       # 桥安装器 11 项（需已安装桥目录，可用 YGO_TEST_BRIDGE_DIR）
 python3 tests/ygo_readiness_test.py       # 开箱链路/房间事件/轮询/注入 17 项
@@ -175,6 +175,17 @@ sh scripts/install_ygo_bridge.sh          # 从零一键安装真实桥并自测
 > 真实公共服 PvP 受网络/协议版本影响，需在用户网络环境实测；桥本体编译、selftest 32/32、HTTP 契约已在 Linux ARM64 实测。
 
 ## 更新日志
+
+<details>
+<summary>点击展开更新日志（默认折叠）</summary>
+
+### v1.3.3（预设清理 + 卡组列表收敛）
+
+- **清理不合规预设**：按 233 当前禁卡表实测，只保留 15 套合法的 `AI_*` 预设；其余 49 套上游预设由安装脚本直接删除，已安装的旧桥在插件启动时也会自动清理（用户自建卡组不受影响，旧默认兜底文件内容与默认卡组一致的保留）。
+- **卡组列表默认只看自己的卡**：`game_ygo op=decks` 默认只显示用户卡组（当前卡组置顶标记）；没有任何自建卡组时才显示 15 套合法预设作为起步推荐；`op=decks all=true` 才展开合法预设。按内置名单精确分类，自建卡组即使命名为 `AI_*` 也算用户卡组；非法预设彻底过滤。
+- **默认兜底卡组**：桥无卡组时的兜底改为合法的 `AI_DarkMagician.ydk`。
+- **README**：更新日志区改为默认折叠。
+- **验证**：补预设过滤/默认列表/runtime 清理测试；全量回归 580 项通过；从零安装桥复测只保留 15 套合法预设。
 
 ### v1.3.2（真实 233 服兼容 + 卡组管理与全量复检）
 
@@ -196,3 +207,5 @@ sh scripts/install_ygo_bridge.sh          # 从零一键安装真实桥并自测
 - **测试**：修复原失败的 2 个桥测试与真实框架测试；新增宝可梦 RAM/真 PyBoy 测试、多选自动测试、一致性更新；全部通过。
 
 ### 历史版本：见 git 历史（v1.2.1 及之前）
+
+</details>

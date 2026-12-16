@@ -68,7 +68,18 @@ Copy-Item -Recurse -Force (Join-Path $Src "Dialogs") $Out
 $DefDeck = Join-Path $Root "ygo_bridge\default_deck.ydk"
 if (Test-Path $DefDeck) {
     New-Item -ItemType Directory -Force -Path (Join-Path $Out "Decks") | Out-Null
-    Copy-Item -Force $DefDeck (Join-Path $Out "Decks\AI_BlueEyes.ydk")
+    Copy-Item -Force $DefDeck (Join-Path $Out "Decks\AI_DarkMagician.ydk")
+}
+$KeepFile = Join-Path $Root "ygo_bridge\preset_decks.txt"
+if ((Test-Path $KeepFile) -and (Test-Path (Join-Path $Src "Decks"))) {
+    $keep = @(Get-Content $KeepFile -Encoding UTF8 | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $removed = 0
+    $badDecks = @(Get-ChildItem -Path (Join-Path $Src "Decks") -Filter *.ydk -File | Where-Object { $keep -notcontains $_.Name })
+    foreach ($f in $badDecks) {
+        $p = Join-Path (Join-Path $Out "Decks") $f.Name
+        if (Test-Path $p) { Remove-Item -Force $p; $removed++ }
+    }
+    Log "已删除 $removed 套不合 233 禁卡表的预设卡组（保留 $($keep.Count) 套合法预设）"
 }
 $Cdb = Join-Path $Out "cards.cdb"
 if (-not (Test-Path $Cdb)) {

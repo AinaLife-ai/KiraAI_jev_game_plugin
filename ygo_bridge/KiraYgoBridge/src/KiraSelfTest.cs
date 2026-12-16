@@ -115,7 +115,9 @@ namespace KiraYgoBridge
             goodMain.AddRange(Enumerable.Range(0, 10).Select(i => (90000000 + i).ToString()));
             var good = KiraSession.BuildDeck("kira_selftest", null, goodMain, new List<string>(), new List<string>());
             Check("valid deck accepted", good["ok"].Equals(true), string.Join(",", good.Select(k => k.Key + "=" + k.Value)));
-            Check("deck file written", System.IO.File.Exists(System.IO.Path.Combine(KiraSession.DecksDir, "kira_selftest.ydk")));
+            var goodPath = System.IO.Path.Combine(KiraSession.DecksDir, "kira_selftest.ydk");
+            Check("deck file written", System.IO.File.Exists(goodPath));
+            try { System.IO.File.Delete(goodPath); } catch { }
 
             Console.WriteLine($"\n== {_pass} passed, {_fail} failed ==");
             return _fail == 0 ? 0 : 1;

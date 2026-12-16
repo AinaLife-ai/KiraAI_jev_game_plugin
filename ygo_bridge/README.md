@@ -66,7 +66,7 @@ KiraYgoBridge.dll --port 5274 --bind 127.0.0.1 --asset <资源目录> --cdb <car
 
 1. 启动桥后，主 LLM 执行：
    ```
-   game_ygo op=decks                       # 66 套真实卡组可选，也可 build_deck 组卡
+   game_ygo op=decks                       # 默认只看自己的卡组（无自建时显示 15 套合法预设；all=true 看全部预设），也可 build_deck 组卡
    game_ygo op=host room=Kira房名 server=服务器地址:7911 deck=AI_BlueEyes
    # 或加入别人的房间：game_ygo op=join room=房名 server=…
    game_ygo op=ready

@@ -34,7 +34,12 @@ kira_stubs.install()
 import mock_ygo_bridge as mock  # noqa: E402
 from jev_game_plugin.main import KiraGameAgentPlugin  # noqa: E402
 from jev_game_plugin import ygo_agent  # noqa: E402
-from jev_game_plugin.ygo_ops import format_deck_detail, format_decks  # noqa: E402
+from jev_game_plugin.ygo_ops import (  # noqa: E402
+    format_deck_detail,
+    format_decks,
+    preset_deck_names,
+    removed_preset_names,
+)
 
 PASS = 0
 FAIL = 0
@@ -91,19 +96,55 @@ def plain_main_list():
 
 
 async def main():
-    print("== deck formatting (user decks survive 40-line cutoff) ==")
-    decks = [{"name": f"AI_Deck{i:02d}.ydk", "main": 40, "extra": 15, "side": 0}
-             for i in range(60)]
-    decks.append({"name": "my_own.ydk", "main": 40, "extra": 3, "side": 0})
+    print("== deck formatting (user decks default; presets hidden/all; illegal filtered) ==")
+    legal = sorted(preset_deck_names())
+    illegal = sorted(removed_preset_names())
+    check("bundled preset list loaded", len(legal) == 15 and len(illegal) == 49,
+          f"legal={len(legal)} illegal={len(illegal)}")
+    decks = [{"name": n, "main": 40, "extra": 15, "side": 0} for n in legal]
+    decks += [{"name": n, "main": 40, "extra": 0, "side": 0} for n in illegal[:2]]
+    decks += [
+        {"name": "my_own.ydk", "main": 40, "extra": 3, "side": 0},
+        {"name": "AI_my_own.ydk", "main": 40, "extra": 1, "side": 0},
+        {"name": "second.ydk", "main": 40, "extra": 0, "side": 0},
+    ]
     out = format_decks({"decks": decks}, current="my_own.ydk")
-    check("user deck listed first", out.splitlines()[2].startswith("- my_own.ydk"), out[:200])
+    check("user deck listed first", out.splitlines()[2].startswith("- my_own.ydk"), out[:300])
     check("current deck marked", "← 当前" in out)
-    check("overflow note shown", "还有" in out and "共 61 套" in out)
+    check("AI_-named user deck still treated as user", "AI_my_own.ydk" in out, out[:400])
+    check("legal presets hidden by default", legal[0] not in out and "另有 15 套内置预设" in out, out[:400])
+    check("illegal presets filtered out", illegal[0] not in out and illegal[1] not in out, out[:400])
+    out_all = format_decks({"decks": decks}, include_presets=True)
+    check("all=true lists legal presets", all(n in out_all for n in legal), out_all[:300])
+    check("all=true still hides illegal presets", illegal[0] not in out_all and illegal[1] not in out_all)
+    out_no_user = format_decks({"decks": decks[:-3]}, current="")
+    check("no user deck -> legal presets shown as starters",
+          legal[0] in out_no_user and "还没有自己的卡组" in out_no_user, out_no_user[:300])
+    check("no user deck -> illegal presets still hidden", illegal[0] not in out_no_user)
+    out_current_preset = format_decks({"decks": decks}, current=legal[0])
+    check("current preset stays visible with user decks",
+          f"- {legal[0]}" in out_current_preset and "my_own.ydk" in out_current_preset, out_current_preset[:300])
     detail = format_deck_detail({"ok": True, "name": "x.ydk", "main_count": 2,
                                  "extra_count": 0, "side_count": 0,
                                  "main": [{"id": "46986414", "name": "黑魔术师", "count": 3}],
                                  "extra": [], "side": []})
     check("detail shows names/counts/id", "黑魔术师 x3 (46986414)" in detail, detail)
+
+    # Existing-install cleanup: illegal presets removed, old default-content file kept.
+    from jev_game_plugin.ygo_bridge_installer import YgoBridgeInstaller
+    with tempfile.TemporaryDirectory() as td:
+        decks_dir = Path(td) / "out" / "Decks"
+        decks_dir.mkdir(parents=True)
+        (decks_dir / illegal[0]).write_text("#illegal\n")
+        default_bytes = (Path(ROOT) / "ygo_bridge" / "default_deck.ydk").read_bytes()
+        (decks_dir / illegal[1]).write_bytes(default_bytes)
+        (decks_dir / "my_kept.ydk").write_text("#mine\n")
+        inst = YgoBridgeInstaller(SimpleNamespace(ygo_cfg={}))
+        inst.dir = Path(td)
+        removed_n = inst._prune_legacy_presets()
+        check("legacy illegal preset removed", not (decks_dir / illegal[0]).exists() and removed_n == 1, removed_n)
+        check("old default-content starter kept", (decks_dir / illegal[1]).exists())
+        check("user deck untouched by prune", (decks_dir / "my_kept.ydk").exists())
 
     print("== plain card-name list parsing + dedupe ==")
     zones = ygo_agent._deck_zones(ydk="Dark Magician x3, Blue-Eyes White Dragon x2")
@@ -199,6 +240,13 @@ async def main():
         check("show_deck returns card contents", "Dark Magician x3 (46986414)" in out and "主40" in out, out[:240])
         out = await ygo_agent.lifecycle(plugin, ev, "decks")
         check("decks lists imported deck", "webui_names.ydk" in out and "← 当前" in out, out[:300])
+        mock.STATE.decks["AI_Apophis.ydk"] = {"name": "AI_Apophis.ydk",
+                                               "main": list(mock.DEFAULT_DECK), "extra": [], "side": []}
+        out_default = await ygo_agent.lifecycle(plugin, ev, "decks")
+        check("tool decks hides legal preset by default",
+              "AI_Apophis.ydk" not in out_default and "另有 1 套内置预设" in out_default, out_default[:300])
+        out_all = await ygo_agent.lifecycle(plugin, ev, "decks", all=True)
+        check("tool decks all=true shows legal preset", "AI_Apophis.ydk" in out_all, out_all[:300])
 
         # 2b) Tool ops: build_deck (plain card names) saves + selects + persists;
         #     set_deck switches back and persists; show_deck reads it back.

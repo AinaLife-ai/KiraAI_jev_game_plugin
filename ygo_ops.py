@@ -12,7 +12,8 @@ Design (validated against real YGO agent projects, see guides/YGO指南.md):
 - Public information only: the opponent's hand is a count, face-down cards
   stay unnamed unless the bridge explicitly reveals them.
 
-Pure functions — no I/O, unit-testable offline.
+No network/game I/O; only reads the bundled preset-name lists (legal/removed)
+for deck formatting. Unit-testable offline.
 """
 from __future__ import annotations
 
@@ -470,17 +471,43 @@ def _deck_name(d: Any) -> str:
     return str(d)
 
 
-def format_decks(payload: Any, current: str = "") -> str:
+def _load_name_list(filename: str) -> set[str]:
+    from pathlib import Path
+    p = Path(__file__).resolve().parent / "ygo_bridge" / filename
+    try:
+        return {
+            line.strip() for line in p.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        }
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def preset_deck_names() -> set[str]:
+    """Bundled presets kept after the 233 banlist prune (15 legal decks)."""
+    return _load_name_list("preset_decks.txt")
+
+
+def removed_preset_names() -> set[str]:
+    """Upstream presets removed because they are illegal on 233 (keep hidden)."""
+    return _load_name_list("removed_presets.txt")
+
+
+def format_decks(payload: Any, current: str = "", include_presets: bool = False) -> str:
     """Compact deck list for the LLM.
 
-    User-created decks (and the currently selected deck) come first so a bot
-    that just saved a deck can always see it even when the bridge ships 60+
-    built-in AI presets. The old fixed 40-line cut hid every new user deck.
+    Default view is user-created decks first (current marked). Built-in
+    presets are hidden while the player has their own decks; only when the
+    player has no decks yet do the remaining legal presets show up as
+    starters. ``include_presets=True`` (tool: op=decks all=true) shows every
+    legal preset. Illegal upstream presets are filtered out completely.
     """
     decks = payload.get("decks") if isinstance(payload, dict) else payload
     if not isinstance(decks, list) or not decks:
         return "桥未返回可用卡组。可用 op=build_deck 上传 .ydk 组卡。"
     current = str(current or "").strip()
+    legal_presets = preset_deck_names()
+    removed = removed_preset_names()
 
     def _same(name: str) -> bool:
         if not current:
@@ -488,19 +515,16 @@ def format_decks(payload: Any, current: str = "") -> str:
         base = name[:-4] if name.endswith(".ydk") else name
         return current in (name, base, base + ".ydk")
 
-    def sort_key(d: Any) -> tuple:
-        name = _deck_name(d)
-        is_current = _same(name)
-        is_user = not name.startswith("AI_") and name != "AI_BlueEyes.ydk"
-        return (0 if is_current else 1 if is_user else 2, name.lower())
+    usable = [d for d in decks if _deck_name(d) not in removed]
+    if not usable:
+        return "桥未返回可用卡组。可用 op=build_deck 上传 .ydk 组卡。"
+    user = [d for d in usable if _deck_name(d) not in legal_presets]
+    presets = [d for d in usable if _deck_name(d) in legal_presets]
+    current_obj = next((d for d in usable if _same(_deck_name(d))), None)
 
-    ordered = sorted(decks, key=sort_key)
-    lines = []
-    limit = 40
-    for d in ordered[:limit]:
+    def render(d: Any) -> str:
         if isinstance(d, dict):
             name = d.get("name", "?")
-            counts = ""
             parts = []
             for key in ("main", "extra", "side"):
                 v = d.get(key)
@@ -508,16 +532,36 @@ def format_decks(payload: Any, current: str = "") -> str:
                     parts.append(f"{key}{len(v)}")
                 elif isinstance(v, int):
                     parts.append(f"{key}{v}")
-            if parts:
-                counts = " (" + "/".join(parts) + ")"
+            counts = (" (" + "/".join(parts) + ")") if parts else ""
             mark = " ← 当前" if _same(str(name)) else ""
-            lines.append(f"- {name}{counts}{mark}")
-        else:
-            mark = " ← 当前" if _same(str(d)) else ""
-            lines.append(f"- {d}{mark}")
-    more = len(ordered) - limit
-    if more > 0:
-        lines.append(f"…还有 {more} 套未列出（共 {len(decks)} 套；自己的卡组优先显示）")
+            return f"- {name}{counts}{mark}"
+        mark = " ← 当前" if _same(str(d)) else ""
+        return f"- {d}{mark}"
+
+    shown: list[Any] = []
+    seen: set[str] = set()
+    if current_obj is not None:
+        shown.append(current_obj)
+        seen.add(_deck_name(current_obj))
+    user_sorted = sorted(user, key=lambda d: _deck_name(d).lower())
+    for d in user_sorted:
+        if _deck_name(d) not in seen:
+            shown.append(d)
+            seen.add(_deck_name(d))
+    show_all_presets = include_presets or not user
+    preset_sorted = sorted(presets, key=lambda d: _deck_name(d).lower())
+    if show_all_presets:
+        for d in preset_sorted:
+            if _deck_name(d) not in seen:
+                shown.append(d)
+                seen.add(_deck_name(d))
+
+    lines = [render(d) for d in shown]
+    hidden_presets = len([d for d in presets if _deck_name(d) not in seen])
+    if hidden_presets > 0:
+        lines.append(f"…另有 {hidden_presets} 套内置预设默认不展开（用 op=decks all=true 查看）")
+    if not user:
+        lines.append("提示：还没有自己的卡组；可用 op=build_deck 自组，或参考以上合法预设。")
     if current:
         lines.insert(0, f"当前卡组：{current}")
     return "可用卡组:\n" + "\n".join(lines)

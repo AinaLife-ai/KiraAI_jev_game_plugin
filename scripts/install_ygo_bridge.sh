@@ -58,10 +58,25 @@ cp -R bin/Release/net8.0/. "$OUT/"
 LOG "复制卡组与对话框资源"
 cp -R "$SRC/Decks" "$OUT/"
 cp -R "$SRC/Dialogs" "$OUT/"
-# 233 服当前卡表下，上游有些 AI 卡组含禁止卡；用经过实测合法的默认卡组覆盖
+# 233 服当前卡表下，上游有些 AI 卡组含禁止卡/超出限制；删除不合规预设，保留实测合法的预设
 if [ -f "$ROOT/ygo_bridge/default_deck.ydk" ]; then
   mkdir -p "$OUT/Decks"
-  cp -f "$ROOT/ygo_bridge/default_deck.ydk" "$OUT/Decks/AI_BlueEyes.ydk"
+  cp -f "$ROOT/ygo_bridge/default_deck.ydk" "$OUT/Decks/AI_DarkMagician.ydk"
+fi
+KEEP="$ROOT/ygo_bridge/preset_decks.txt"
+if [ -f "$KEEP" ] && [ -d "$SRC/Decks" ]; then
+  removed=0
+  for f in "$SRC/Decks"/*.ydk; do
+    [ -f "$f" ] || continue
+    b=$(basename "$f")
+    if ! grep -Fqx "$b" "$KEEP"; then
+      if [ -f "$OUT/Decks/$b" ]; then
+        rm -f "$OUT/Decks/$b"
+        removed=$((removed + 1))
+      fi
+    fi
+  done
+  LOG "已删除 $removed 套不合 233 禁卡表的预设卡组（保留 $(grep -c . "$KEEP") 套合法预设）"
 fi
 if [ ! -f "$OUT/cards.cdb" ]; then
   LOG "下载 cards.cdb（真实卡数据库）"

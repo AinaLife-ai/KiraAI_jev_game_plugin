@@ -35,8 +35,47 @@ class YgoBridgeInstaller:
         self._sid = ""
         self._loop = None
         self._lock = threading.Lock()
+        self._prune_legacy_presets()
 
     # ---- helpers -----------------------------------------------------------
+
+    def _prune_legacy_presets(self) -> int:
+        """Delete illegal upstream preset decks from an already-installed bridge.
+
+        New installs are pruned by the installer script. Existing installs get
+        cleaned here too; we keep a file only if it is byte-identical to our
+        default starter deck (old builds use that filename as their empty-deck
+        fallback until the bridge is rebuilt).
+        """
+        decks = self.dir / "out" / "Decks"
+        names_file = self.root / "ygo_bridge" / "removed_presets.txt"
+        if not decks.is_dir() or not names_file.exists():
+            return 0
+        try:
+            names = [line.strip() for line in names_file.read_text(encoding="utf-8").splitlines()
+                     if line.strip() and not line.strip().startswith("#")]
+        except Exception:  # noqa: BLE001
+            return 0
+        default_bytes = b""
+        try:
+            default_bytes = (self.root / "ygo_bridge" / "default_deck.ydk").read_bytes()
+        except Exception:  # noqa: BLE001
+            pass
+        removed = 0
+        for name in names:
+            p = decks / name
+            if not p.is_file():
+                continue
+            try:
+                if default_bytes and p.read_bytes() == default_bytes:
+                    continue
+                p.unlink()
+                removed += 1
+            except OSError:
+                continue
+        if removed:
+            self._log(f"已清理 {removed} 套不合 233 禁卡表的旧预设卡组")
+        return removed
 
     def _log(self, line: str) -> None:
         line = line.rstrip()

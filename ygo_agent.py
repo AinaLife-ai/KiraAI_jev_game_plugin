@@ -250,7 +250,7 @@ async def _bridge_admin(plugin, op: str, sid: str = "") -> str:
 
     # install_bridge
     if status["bridge_ok"]:
-        return ("真实引擎桥已在运行且健康。下一步：op=decks 看卡组（66 套真实卡组）"
+        return ("真实引擎桥已在运行且健康。下一步：op=decks 看自己的卡组（无自建时显示合法内置预设，all=true 看全部）"
                 "或 find_cards 查卡 → build_deck 自组 → host 建房 / join 进房 → ready → start。")
     if status["state"] == "installing":
         return ("正在自动安装桥（下载 .NET/引擎/卡库）…完成后会自动启动并通知你。"
@@ -334,7 +334,8 @@ async def lifecycle(plugin, event, op: str, **kw) -> str:
         if res.get("error"):
             return _fail("获取卡组列表失败", res, adapter)
         current = str(getattr(adapter, "deck", "") or plugin.ygo_cfg.get("ygo_deck", "") or "")
-        return (format_decks(res, current=current)
+        include_presets = bool(kw.get("all") or kw.get("presets") or kw.get("include_presets"))
+        return (format_decks(res, current=current, include_presets=include_presets)
                 + "\n用 op=show_deck 查看某套卡组内容，op=set_deck 选卡，或 op=build_deck 组卡/导入 .ydk。")
 
     if op in ("show_deck", "deck_info"):

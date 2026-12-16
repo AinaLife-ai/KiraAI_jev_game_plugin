@@ -163,7 +163,8 @@ game_ygo op=build_deck name=mydeck main="青眼白龙x3,黑魔术师x3,..."  # �
 game_ygo op=build_deck name=mydeck ydk_path=/path/to/deck.ydk      # 导入本机 .ydk
 game_ygo op=build_deck name=mydeck ydk_url=https://example.com/deck.ydk  # 从在线 .ydk 直链下载导入
 game_ygo op=show_deck deck=mydeck.ydk             # 查看卡组内容（卡名/张数/卡密）
-game_ygo op=decks                                 # 卡组列表（自己的卡组与当前卡组优先）
+game_ygo op=decks                                 # 默认只看自己的卡组（无自建时才显示 15 套合法预设）
+game_ygo op=decks all=true                        # 连同全部合法内置预设一起看
 game_ygo op=set_deck deck=mydeck.ydk              # 选用并持久化为默认卡组
 ```
 配置页「游戏王 · 网络对战 → 导入 / 组卡」可直接粘贴 `.ydk` 文本、卡密/卡名列表（`名称xN`）、在线 `.ydk` 直链或填本机路径上传；导入后会保存到桥的 `Decks/`、设为当前默认卡组并写入插件配置，重启后仍保持。
@@ -181,7 +182,7 @@ game_ygo op=set_deck deck=mydeck.ydk              # 选用并持久化为默认�
 典型对话流程（用户："开一局游戏王，我要和你打"）：
 
 ```
-game_ygo op=decks                      # 看可用卡组
+game_ygo op=decks                      # 看自己的卡组（无自建时显示合法预设；all=true 看全部）
 game_ygo op=host room=arena deck=dragon.ydk server=s1.ygo233.com:233
 # 等真人进房后
 game_ygo op=ready

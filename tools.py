@@ -80,10 +80,11 @@ class GameYgo(BaseTool):
                 "type": "string",
                 "enum": ["install_bridge", "bridge_status", "decks", "show_deck", "find_cards", "build_deck", "rooms",
                          "host", "join", "set_deck", "ready", "start", "leave", "surrender", "chat"],
-                "description": "decks 卡组列表 / show_deck 查看卡组内容 / find_cards 查卡 / build_deck 组卡/导入 .ydk / "
+                "description": "decks 卡组列表（默认只显示自己的卡组，无自建时才显示合法内置预设；all=true 看全部合法预设）/ show_deck 查看卡组内容 / find_cards 查卡 / build_deck 组卡/导入 .ydk / "
                                "rooms 当前房间 / host 建房 / join 进房（空 room=随机匹配）/ set_deck 选卡组 / "
                                "ready 准备 / start 房主开始 / leave 退房 / surrender 投降 / chat 房间聊天",
             },
+            "all": {"type": "boolean", "description": "op=decks：true 时连同全部内置合法预设一起列出（默认隐藏预设）"},
             "room": {"type": "string", "description": "host/join 的房间名。聊天里用户发来的房间号/房名请原样填入（如「1234」「M#竞技」）；host 留空自动命名；join 留空随机匹配"},
             "deck": {"type": "string", "description": "卡组 .ydk 文件名（host/join/set_deck/show_deck 用）"},
             "name": {"type": "string", "description": "build_deck 的卡组名，如 blackwing；也是 find_cards 的兼容关键词"},
