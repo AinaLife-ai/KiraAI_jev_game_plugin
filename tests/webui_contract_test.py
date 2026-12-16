@@ -86,7 +86,7 @@ def main():
     calls = set(re.findall(r'j\("(GET|POST)",\s*"([^"]+)"\s*[,)]', HTML))
     # dynamic: j("POST", "/ygo_bridge/" + op, {})
     calls |= {("POST", f"/ygo_bridge/{op}") for op in ("install", "start", "stop")
-              if f'"/ygo_bridge/" + op' in HTML or "'/ygo_bridge/' + op" in HTML}
+              if '"/ygo_bridge/" + op' in HTML or "'/ygo_bridge/' + op" in HTML}
     check("frontend calls all exist in backend", calls <= routes,
           str(sorted(calls - routes)))
     check("frontend uses every backend route", expected_routes <= calls,
@@ -102,7 +102,7 @@ def main():
     # ---- HTML structure --------------------------------------------------
     tc = TagChecker()
     tc.feed(HTML)
-    check("HTML tags balanced", not tc.errors and not tc.stack, f"errors={tc.errors[:5]} unclosed={tc.stack}")
+    check("HTML tags balanced", not tc.errors and not tc.stack, "errors=%s unclosed=%s" % (tc.errors[:5], tc.stack))
     check("no leftover v1.2 stray closing div pattern", '<div class="grid">' in HTML and HTML.count("<div") == HTML.count("</div>"),
           f"{HTML.count('<div')} vs {HTML.count('</div>')}")
 

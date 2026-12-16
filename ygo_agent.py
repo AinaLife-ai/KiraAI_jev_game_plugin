@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -230,9 +231,35 @@ async def _resolve_card_names(adapter, zones: dict) -> tuple[dict, str]:
     return out, ""
 
 
-async def _bridge_admin(plugin, op: str, sid: str = "") -> str:
+async def _bridge_admin(plugin, op: str, sid: str = "", **kw) -> str:
     """Install / start / inspect the real engine bridge from the LLM itself."""
     installer = plugin.ygo_installer
+    ensure_task = getattr(plugin, "_ensure_preset_check_task", None)
+    if callable(ensure_task):
+        try:
+            ensure_task()
+        except Exception:  # noqa: BLE001
+            pass
+    if op == "check_presets":
+        if not installer._run_script_path().exists():
+            return "YGO 桥尚未安装；先 op=install_bridge 完成安装，再检查 233 禁卡表预设。"
+        res = await plugin.run_preset_check(server=str(kw.get("server") or ""))
+        if not res.get("ok"):
+            return f"233 预设合法性检查失败：{res.get('error') or '未知错误'}（原预设名单保持不变）"
+        legal = res.get("legal") or []
+        removed = res.get("removed") or []
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(res.get("checked_at") or time.time())))
+        lines = [
+            f"233 预设检查完成（{when}，服务器 {res.get('server')}）：合法 {len(legal)} 套 / 移除 {len(removed)} 套（共 {res.get('total', len(legal) + len(removed))} 套上游预设）。",
+        ]
+        if res.get("deleted"):
+            lines.append("本次删除不合法预设：" + ", ".join(res["deleted"]))
+        if res.get("restored"):
+            lines.append("本次恢复已重新合法的预设：" + ", ".join(res["restored"]))
+        if res.get("errors"):
+            lines.append("探测失败保留原状态：" + ", ".join(list(res["errors"])[:8]))
+        lines.append("结果已缓存并同步到桥卡组；此后每 7 天自动复查（失败 6 小时后重试）。")
+        return "\n".join(lines)
     status = await asyncio.to_thread(installer.status)
     if op == "bridge_status":
         lines = [
@@ -241,6 +268,18 @@ async def _bridge_admin(plugin, op: str, sid: str = "") -> str:
             f"目录: {status['dir']} | 端口: {plugin.ygo_cfg.get('ygo_port', 5274)} | "
             f"当前服务器: {plugin.ygo_cfg.get('ygo_server') or '(未配置)'}",
         ]
+        try:
+            from . import ygo_preset_check
+            cache = ygo_preset_check.load_cache(installer.dir)
+            if cache:
+                when = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(cache.get("checked_at") or 0)))
+                lines.append(
+                    f"233预设检查: {'成功' if cache.get('ok') else '失败'} {when} | "
+                    f"合法 {len(cache.get('legal') or [])} / 移除 {len(cache.get('removed') or [])}"
+                    + (f" | {cache.get('error')}" if cache.get("error") else "")
+                )
+        except Exception:  # noqa: BLE001
+            pass
         if status.get("error"):
             lines.append("错误: " + status["error"])
         lines.extend(status.get("log", [])[-6:])
@@ -309,8 +348,8 @@ async def lifecycle(plugin, event, op: str, **kw) -> str:
     """Room/deck lifecycle operations (game_ygo tool)."""
     sid = event.sid
     op = (op or "").strip().lower()
-    if op in ("install_bridge", "bridge_status"):
-        return await _bridge_admin(plugin, op, sid)
+    if op in ("install_bridge", "bridge_status", "check_presets"):
+        return await _bridge_admin(plugin, op, sid, **kw)
     read_only = op in ("decks", "show_deck", "build_deck", "rooms", "find_cards")
     eng, adapter, err = await _ready_bridge(plugin, sid, start_loop=not read_only)
     if adapter is None:
@@ -515,7 +554,7 @@ async def lifecycle(plugin, event, op: str, **kw) -> str:
             return _fail("发送聊天失败", res, adapter)
         return f"已向房间发送：{message}"
 
-    return ("未知操作 %s。支持 install_bridge/bridge_status/decks/show_deck/find_cards/build_deck/rooms/"
+    return ("未知操作 %s。支持 install_bridge/bridge_status/check_presets/decks/show_deck/find_cards/build_deck/rooms/"
             "host/join/set_deck/ready/start/leave/surrender/chat。" % op)
 
 

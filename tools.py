@@ -62,45 +62,38 @@ def build_tools_for(game: str, plugin) -> list[BaseTool]:
 class GameYgo(BaseTool):
     name = "game_ygo"
     description = (
-        "游戏王（与真实玩家网络对战，无需 Jev/EDOPro）：查卡/组卡/导入卡组/查看卡组/建房/进房/准备/开始/退房/聊天。"
-        "若桥未连接，先 op=install_bridge 自动下载安装并启动真实引擎桥（完成后会通知你），op=bridge_status 查进度。"
-        "【聊天收到房间号】用户在聊天里发来 YGO 房间号/房名（例如「房间号 1234」「房号 xxx，来打牌」「来 233 服 1234 房」）时，"
-        "立刻调用 game_ygo op=join room=<原样房间号/房名>（默认公共服 s1.ygo233.com:233；不确定就留空 server），"
-        "进房后按返回提示立即 op=ready；若返回说明你是房主且双方 ready，则 op=start；"
-        "返回里会带「玩家 / 对手」名字，请把对手是谁告诉用户。"
-        "完整流程 op=decks 看卡组 / op=show_deck 看卡组内容 / op=find_cards 按卡名或卡密查卡 → "
-        "op=build_deck 用 .ydk 文本/本机文件/在线 .ydk 链接（ydk_url）/卡密或卡名组卡（自动保存并设为当前卡组）→ "
-        "op=host 建房（room 留空自动命名，把房间名发给用户/对手）或 op=join 进房（room 留空随机匹配；默认公共服 s1.ygo233.com:233）→ "
-        "op=ready 准备 → 房主 op=start 开始。对局内用 game_ygo_duel。"
+        "游戏王真实联机（默认公共服 s1.ygo233.com:233，无需 Jev/EDOPro）。"
+        "【聊天收到房间号】用户发来房间号/房名（如「1234」「M#竞技」）时：立刻 op=join room=<原样> → op=ready → 房主 op=start，并告知用户对手名。"
+        "桥未装先 op=install_bridge（bridge_status 查进度）；check_presets 手动检测 233 卡表（每 7 天自动检测）。"
+        "流程：decks 看自己的卡组(默认;all=true 含合法预设) / show_deck / find_cards(简中名或卡密) → "
+        "build_deck(ydk/ydk_url/ydk_path/卡名xN/卡密，自动保存设为当前) → host(空room自动命名) 或 join(空room随机匹配) → ready → 房主 start；对局用 game_ygo_duel。"
     )
     parameters = {
         "type": "object",
         "properties": {
             "op": {
                 "type": "string",
-                "enum": ["install_bridge", "bridge_status", "decks", "show_deck", "find_cards", "build_deck", "rooms",
+                "enum": ["install_bridge", "bridge_status", "check_presets", "decks", "show_deck", "find_cards", "build_deck", "rooms",
                          "host", "join", "set_deck", "ready", "start", "leave", "surrender", "chat"],
-                "description": "decks 卡组列表（默认只显示自己的卡组，无自建时才显示合法内置预设；all=true 看全部合法预设）/ show_deck 查看卡组内容 / find_cards 查卡 / build_deck 组卡/导入 .ydk / "
-                               "rooms 当前房间 / host 建房 / join 进房（空 room=随机匹配）/ set_deck 选卡组 / "
-                               "ready 准备 / start 房主开始 / leave 退房 / surrender 投降 / chat 房间聊天",
+                "description": "decks 默认只看自己卡组(all=true 含合法预设)/show_deck/find_cards/build_deck/rooms；host/join/set_deck/ready/start/leave/surrender/chat；install_bridge/bridge_status/check_presets",
             },
-            "all": {"type": "boolean", "description": "op=decks：true 时连同全部内置合法预设一起列出（默认隐藏预设）"},
-            "room": {"type": "string", "description": "host/join 的房间名。聊天里用户发来的房间号/房名请原样填入（如「1234」「M#竞技」）；host 留空自动命名；join 留空随机匹配"},
-            "deck": {"type": "string", "description": "卡组 .ydk 文件名（host/join/set_deck/show_deck 用）"},
-            "name": {"type": "string", "description": "build_deck 的卡组名，如 blackwing；也是 find_cards 的兼容关键词"},
-            "server": {"type": "string", "description": "YGOPro 服务器 host:port（留空用配置/默认公共服 s1.ygo233.com:233）"},
-            "password": {"type": "string", "description": "房间密码（有密码的房间；233服房间设置写在 room 里如 M#房名）"},
-            "mode": {"type": "string", "enum": ["network"], "description": "network 联机打真人（唯一模式）"},
-            "main": {"type": "string", "description": "build_deck：主卡组（卡密或卡名，逗号/换行分隔，支持「黑魔术师x3」，40-60 张）"},
-            "extra": {"type": "string", "description": "build_deck：额外卡组（卡密或卡名，≤15）"},
-            "side": {"type": "string", "description": "build_deck：副卡组（卡密或卡名，≤15）"},
-            "ydk": {"type": "string", "description": "build_deck：.ydk 文本（#main/#extra/!side，也支持纯卡密/卡名列表），优先于 main 等"},
-            "ydk_url": {"type": "string", "description": "build_deck：在线 .ydk 文本链接（http/https，GitHub raw / 卡组站导出直链等）；插件会下载并导入"},
-            "ydk_path": {"type": "string", "description": "build_deck：KiraAI 所在机器上的 .ydk 文件路径（自动读取导入）"},
-            "q": {"type": "string", "description": "find_cards：卡名关键词（简中卡库，可部分匹配）或卡密"},
-            "exact": {"type": "boolean", "description": "find_cards：是否精确匹配卡名（默认 false）"},
-            "limit": {"type": "integer", "description": "find_cards：返回条数（默认 10）"},
-            "message": {"type": "string", "description": "op=chat 时发给房间的文字"},
+            "all": {"type": "boolean", "description": "decks:true 时连同全部合法预设列出"},
+            "room": {"type": "string", "description": "host/join 房间名；用户发来的房间号/房名请原样填入；host 留空自动命名，join 留空随机匹配"},
+            "deck": {"type": "string", "description": "卡组 .ydk 文件名（host/join/set_deck/show_deck）"},
+            "name": {"type": "string", "description": "build_deck 卡组名；find_cards 兼容关键词"},
+            "server": {"type": "string", "description": "YGOPro host:port（留空用配置/默认 s1.ygo233.com:233）"},
+            "password": {"type": "string", "description": "房间密码；233 房名代码写在 room（如 M#房名）"},
+            "mode": {"type": "string", "enum": ["network"], "description": "network 联机真人（唯一）"},
+            "main": {"type": "string", "description": "build_deck 主卡组（卡密或卡名，逗号/换行，支持 黑魔术师x3，40-60 张）"},
+            "extra": {"type": "string", "description": "build_deck 额外卡组（卡密或卡名，≤15）"},
+            "side": {"type": "string", "description": "build_deck 副卡组（卡密或卡名，≤15）"},
+            "ydk": {"type": "string", "description": "build_deck .ydk 文本（#main/#extra/!side，或纯卡密/卡名列表）"},
+            "ydk_url": {"type": "string", "description": "build_deck 在线 .ydk 直链（http/https）"},
+            "ydk_path": {"type": "string", "description": "build_deck 本机 .ydk 文件路径"},
+            "q": {"type": "string", "description": "find_cards 简中卡名关键词（可部分）或卡密"},
+            "exact": {"type": "boolean", "description": "find_cards 精确匹配卡名（默认 false）"},
+            "limit": {"type": "integer", "description": "find_cards 返回条数（默认 10）"},
+            "message": {"type": "string", "description": "op=chat 的消息"},
         },
         "required": ["op"],
     }
@@ -116,25 +109,23 @@ class GameYgo(BaseTool):
 class GameYgoDuel(BaseTool):
     name = "game_ygo_duel"
     description = (
-        "游戏王对局信息与操作（主 LLM 直接打，无需 Jev）。op=state 看双方 LP/手牌/场面/合法选项（含效果摘要）；"
-        "op=act option=编号 执行一个选项（多选决策用 option=编号1,编号2 一次提交）；"
-        "op=chain options=编号1,编号2 连续执行多步（冻结语义匹配，局面变化自动停下并返回现场）；"
-        "op=log 看公开对局日志与聊天。对手回合出现响应窗口时同样用 act 选择连锁或跳过。"
+        "游戏王对局（主 LLM 直接打）：op=state 看局面/合法选项；op=act option=编号 执行一项（多选 option=0,1）；"
+        "op=chain options=编号序列 连续执行（局面变化即停）；op=log 公开日志/聊天。对手回合响应窗口同样用 act 选连锁或跳过。"
     )
     parameters = {
         "type": "object",
         "properties": {
             "op": {"type": "string", "enum": ["state", "act", "chain", "log"], "description": "默认 state"},
-            "option": {"type": "string", "description": "op=act：state 里给出的合法选项编号，如 0 或 3"},
-            "options": {"type": "string", "description": "op=chain：逗号分隔的选项编号序列，按序执行"},
-            "refresh": {"type": "boolean", "description": "op=state：默认 true 实时拉取；false 用近 5 秒缓存（更快但可能略旧）"},
-            "full": {"type": "boolean", "description": "op=state：true 展示最多 30 项与更长效果（默认最多 15 项、效果 90 字）"},
-            "n": {"type": "integer", "description": "op=log：条数，默认 12"},
-            "action": {"type": "string", "description": "兼容用法：动作名（建议改用 option 编号，精确到卡）"},
-            "card": {"type": "string", "description": "兼容用法：配合 action 指定卡名"},
-            "phase": {"type": "string", "description": "兼容用法：switch 目标阶段"},
-            "target": {"type": "string", "description": "兼容用法：攻击/效果目标"},
-            "position": {"type": "string", "description": "兼容用法：表示形式"},
+            "option": {"type": "string", "description": "act：合法选项编号（如 0 或 3）"},
+            "options": {"type": "string", "description": "chain：逗号分隔选项编号序列"},
+            "refresh": {"type": "boolean", "description": "state：默认 true 实时；false 用 5 秒缓存"},
+            "full": {"type": "boolean", "description": "state：true 显示最多 30 项/长效果（默认 15 项/90 字）"},
+            "n": {"type": "integer", "description": "log 条数（默认 12）"},
+            "action": {"type": "string", "description": "兼容：动作名（优先用 option 编号）"},
+            "card": {"type": "string", "description": "兼容：配合 action 的卡名"},
+            "phase": {"type": "string", "description": "兼容：switch 目标阶段"},
+            "target": {"type": "string", "description": "兼容：攻击/效果目标"},
+            "position": {"type": "string", "description": "兼容：表示形式"},
         },
         "required": [],
     }

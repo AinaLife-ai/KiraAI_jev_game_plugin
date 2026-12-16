@@ -43,6 +43,7 @@ from .notify import NotifyRouter
 from .session_mgr import SessionBindings
 from .tools import build_tools_for
 from .ygo_bridge_installer import YgoBridgeInstaller
+from . import ygo_preset_check
 
 log = logging.getLogger("kira_game_agent")
 
@@ -79,6 +80,13 @@ class KiraGameAgentPlugin(BasePlugin):
         self._game_tool_cache: dict[str, list] = {}
         self._engine_adapter_sigs: dict[str, str] = {}
         self._events: list[dict] = []
+        self._preset_task = None
+        self._preset_lock = None
+        try:
+            from .ygo_ops import set_preset_state_path
+            set_preset_state_path(ygo_preset_check.cache_path(self.ygo_installer.dir))
+        except Exception:  # noqa: BLE001
+            pass
 
     # ---- config ------------------------------------------------------
 
@@ -404,6 +412,62 @@ class KiraGameAgentPlugin(BasePlugin):
 
     # ---- lifecycle ----------------------------------------------------
 
+    # ---- 233 preset legality auto-check ---------------------------------
+
+    def _ensure_preset_check_task(self) -> None:
+        if self._preset_task is not None and not self._preset_task.done():
+            return
+        try:
+            if not self.ygo_installer._run_script_path().exists():
+                return
+            loop = asyncio.get_running_loop()
+        except Exception:  # noqa: BLE001
+            return
+        self._preset_task = loop.create_task(self._preset_check_loop())
+
+    async def _preset_check_loop(self) -> None:
+        while True:
+            try:
+                await self._maybe_auto_preset_check()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001
+                logger.warning("preset check loop error: %s", e)
+            await asyncio.sleep(6 * 3600)
+
+    async def _maybe_auto_preset_check(self):
+        if not self.ygo_installer._run_script_path().exists():
+            return None
+        if not (self.ygo_installer.dir / "windbot-src" / "Decks").is_dir():
+            return None
+        return await self.run_preset_check(only_if_due=True)
+
+    async def run_preset_check(self, server: str = "", only_if_due: bool = False):
+        if not self.ygo_installer._run_script_path().exists():
+            return {"ok": False, "error": "YGO 桥尚未安装（先 op=install_bridge）"}
+        if self._preset_lock is None:
+            self._preset_lock = asyncio.Lock()
+        async with self._preset_lock:
+            if only_if_due and not ygo_preset_check.is_due(self.ygo_installer.dir):
+                return None
+            res = await asyncio.to_thread(
+                ygo_preset_check.check_presets,
+                self.ygo_installer.dir,
+                server or self.ygo_cfg.get("ygo_server") or ygo_preset_check.DEFAULT_SERVER,
+            )
+        try:
+            from .ygo_ops import set_preset_state_path
+            set_preset_state_path(ygo_preset_check.cache_path(self.ygo_installer.dir))
+        except Exception:  # noqa: BLE001
+            pass
+        if res.get("ok"):
+            logger.info("[preset-check] legal=%d removed=%d restored=%s deleted=%s",
+                        len(res.get("legal") or []), len(res.get("removed") or []),
+                        res.get("restored") or [], res.get("deleted") or [])
+        else:
+            logger.warning("[preset-check] failed: %s", res.get("error"))
+        return res
+
     async def initialize(self) -> None:
         self.client = self._make_backend()
         self.gate = DecisionGate(
@@ -427,8 +491,18 @@ class KiraGameAgentPlugin(BasePlugin):
         # NOTE: no automatic laya install/download. Users who want the
         # optional auto backend install it explicitly via scripts/install_laya.py.
         logger.info("[kira_game_agent] ready (default mode: main LLM manual)")
+        self._ensure_preset_check_task()
 
     async def terminate(self) -> None:
+        if self._preset_task is not None:
+            self._preset_task.cancel()
+            try:
+                await self._preset_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:  # noqa: BLE001
+                pass
+            self._preset_task = None
         for eng in list(self.engines.values()):
             await eng.stop()
         self.engines.clear()

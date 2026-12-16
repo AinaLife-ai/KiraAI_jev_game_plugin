@@ -78,6 +78,15 @@ class NotifyRouter:
             if sid not in targets:
                 targets.append(sid)
         now = time.monotonic()
+        # Keep the per-event dedupe map bounded (long games can emit many
+        # distinct room_update/need_input fingerprints).
+        if len(self._last) > 1024:
+            cutoff = now - max(60.0, self.min_interval * 4)
+            for k, ts in list(self._last.items()):
+                if ts < cutoff:
+                    self._last.pop(k, None)
+            if len(self._last) > 4096:
+                self._last.clear()
         out: list[str] = []
         for sid in targets:
             key = (sid, kind, dedupe_key)

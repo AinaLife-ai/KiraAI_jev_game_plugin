@@ -510,7 +510,18 @@ namespace WindBot.Game.Kira
             deckPath = null;
             if (string.IsNullOrWhiteSpace(deck))
             {
-                string fallback = Path.Combine(Program.AssetPath ?? "", "Decks", "AI_DarkMagician.ydk");
+                string decksDir = Path.Combine(Program.AssetPath ?? "", "Decks");
+                string fallback = Path.Combine(decksDir, "AI_DarkMagician.ydk");
+                if (!File.Exists(fallback) && Directory.Exists(decksDir))
+                {
+                    try
+                    {
+                        fallback = Directory.GetFiles(decksDir, "*.ydk")
+                            .OrderBy(f => Path.GetFileName(f), StringComparer.OrdinalIgnoreCase)
+                            .FirstOrDefault() ?? fallback;
+                    }
+                    catch { }
+                }
                 if (File.Exists(fallback)) deckPath = fallback;
                 return null;
             }

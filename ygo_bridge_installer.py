@@ -62,7 +62,16 @@ class YgoBridgeInstaller:
         except Exception:  # noqa: BLE001
             pass
         removed = 0
+        dynamic_legal: set[str] = set()
+        try:
+            import json
+            cache = json.loads((self.dir / "preset_check.json").read_text(encoding="utf-8"))
+            dynamic_legal = set(cache.get("legal") or [])
+        except Exception:  # noqa: BLE001
+            pass
         for name in names:
+            if name in dynamic_legal:
+                continue
             p = decks / name
             if not p.is_file():
                 continue
@@ -174,8 +183,21 @@ class YgoBridgeInstaller:
                 raise RuntimeError(f"安装脚本退出码 {code}")
             if not self._run_script_path().exists():
                 raise RuntimeError("安装脚本结束但未找到启动脚本")
+            # Static install lists may be older than the live checker cache;
+            # invalidate it and let the weekly checker reconcile when due.
+            try:
+                (self.dir / "preset_check.json").unlink()
+            except OSError:
+                pass
             self.state = "ready"
             self._log("安装完成，可以启动桥")
+            try:
+                if getattr(self, "_loop", None):
+                    cb = getattr(self.plugin, "_ensure_preset_check_task", None)
+                    if callable(cb):
+                        self._loop.call_soon_threadsafe(cb)
+            except Exception:  # noqa: BLE001
+                pass
             if self._auto_start:
                 self._log("正在自动启动桥…")
                 started = self._launch_bridge()

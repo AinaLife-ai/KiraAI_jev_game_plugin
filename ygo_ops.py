@@ -483,13 +483,44 @@ def _load_name_list(filename: str) -> set[str]:
         return set()
 
 
+_PRESET_STATE_PATH = None
+
+
+def set_preset_state_path(path) -> None:
+    """Point deck classification at the checker's live legal/removed cache."""
+    global _PRESET_STATE_PATH
+    _PRESET_STATE_PATH = path
+
+
+def _dynamic_preset_lists():
+    if not _PRESET_STATE_PATH:
+        return None
+    try:
+        import json
+        from pathlib import Path
+        d = json.loads(Path(_PRESET_STATE_PATH).read_text(encoding="utf-8"))
+        legal = set(d.get("legal") or [])
+        removed = set(d.get("removed") or [])
+        if legal or removed:
+            return legal, removed
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
 def preset_deck_names() -> set[str]:
-    """Bundled presets kept after the 233 banlist prune (15 legal decks)."""
+    """Bundled/live legal presets kept after the 233 banlist prune."""
+    dyn = _dynamic_preset_lists()
+    if dyn is not None:
+        return dyn[0]
     return _load_name_list("preset_decks.txt")
 
 
 def removed_preset_names() -> set[str]:
     """Upstream presets removed because they are illegal on 233 (keep hidden)."""
+    dyn = _dynamic_preset_lists()
+    if dyn is not None:
+        return dyn[1]
     return _load_name_list("removed_presets.txt")
 
 
