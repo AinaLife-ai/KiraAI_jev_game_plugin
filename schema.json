@@ -182,7 +182,7 @@
                     "ygo_engine",
                     "pokemon_pyboy"
                 ],
-                "hint": "勾选的游戏才会向 LLM 注入对应专用工具（game_ygo_* / game_pkm_* 等）。未勾选的不注入，工具表干净"
+                "hint": "勾选的游戏才注入专用工具：YGO 启用即注入 game_ygo/game_ygo_duel；其他游戏仅在其运行时注入（宝可梦直接用通用工具 game_inspect/game_direct，无需专用工具）"
             },
             "stop_keywords": {
                 "type": "list",

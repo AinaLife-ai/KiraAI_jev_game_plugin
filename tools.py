@@ -20,9 +20,11 @@ GAME_TOOL_TAGS = {
     # schemas = fewer prompt tokens per turn; legacy tools stay registered
     # below for backwards compatibility but are not injected by default.
     "ygo_engine": ("game_ygo", "game_ygo_duel"),
-    "pokemon_pyboy": ("game_pkm_use_item", "game_pkm_team"),
-    "mgba_http": ("game_pkm_use_item", "game_pkm_team"),
-    "terrablind_http": ("game_tb_start", "game_tb_stop"),
+    # Pokemon relies on generic tools: game_inspect(scope=state) already shows
+    # party + bag, and game_direct(kind=command) covers manual input.
+    "pokemon_pyboy": (),
+    "mgba_http": (),
+    "terrablind_http": ("game_tb",),
     "generic_http": (),
 }
 
@@ -196,51 +198,25 @@ class GameYgoDuelInfo(BaseTool):
         return await ygo_agent.duel(self._plugin, event, "state")
 
 
-# ---- Pokemon tools ---------------------------------------------------
-
+# ---- TerraBlind tool --------------------------------------------------
 
 @register_game_tool
-class GamePkmUseItem(BaseTool):
-    name = "game_pkm_use_item"
-    description = "宝可梦：使用道具（PyBoy 暂只给背包+手动按键指引；也可用 game_direct 手动操作菜单）。"
+class GameTb(BaseTool):
+    name = "game_tb"
+    description = "泰拉瑞亚：触发或停止 TerraBlind 主线流程。"
     parameters = {
         "type": "object",
-        "properties": {"item": {"type": "string", "description": "道具名，如 Potion"}},
-        "required": ["item"],
+        "properties": {
+            "action": {"type": "string", "enum": ["start", "stop"],
+                       "description": "start 触发主线 / stop 停止主线"},
+        },
+        "required": ["action"],
     }
 
     async def execute(self, event, **kwargs) -> str:
-        return await self._plugin._pkm_use_item(event, kwargs.get("item", ""))
-
-
-@register_game_tool
-class GamePkmTeam(BaseTool):
-    name = "game_pkm_team"
-    description = "宝可梦：查看当前队伍（宝可梦/等级/HP）。"
-    parameters = {"type": "object", "properties": {}, "required": []}
-
-    async def execute(self, event, **kwargs) -> str:
-        return await self._plugin._pkm_team(event)
-
-
-# ---- TerraBlind tools -------------------------------------------------
-
-
-@register_game_tool
-class GameTbStart(BaseTool):
-    name = "game_tb_start"
-    description = "泰拉瑞亚：触发 TerraBlind 主线流程（/start_run）。"
-    parameters = {"type": "object", "properties": {}, "required": []}
-
-    async def execute(self, event, **kwargs) -> str:
-        return await self._plugin._tb_start(event)
-
-
-@register_game_tool
-class GameTbStop(BaseTool):
-    name = "game_tb_stop"
-    description = "泰拉瑞亚：停止 TerraBlind 主线流程。"
-    parameters = {"type": "object", "properties": {}, "required": []}
-
-    async def execute(self, event, **kwargs) -> str:
-        return await self._plugin._tb_stop(event)
+        action = str(kwargs.get("action", "") or "").strip().lower()
+        if action == "start":
+            return await self._plugin._tb_start(event)
+        if action == "stop":
+            return await self._plugin._tb_stop(event)
+        return "请指定 action=start 或 stop。"

@@ -7,7 +7,7 @@
 - **零 VLM**：状态全部来自模拟器内存 / 真实引擎 / 游戏 mod；代码执行动作。
 - 可选：泰拉瑞亚（TerraBlind HTTP）、通用 HTTP 桥；mgba_http 适配器为实验性基础版（推荐 PyBoy）。
 
-> 版本 1.3.5：仓库根目录即插件根（符合 KiraAI v3.5.1 安装器布局）；真实 233 服兼容、卡组自建/保存/查看/在线导入、非法预设清理、233 禁卡表自动检测（含自建卡组逐张标注）与全链路复检均已完成，详见文末折叠的「更新日志」。
+> 版本 1.3.6：仓库根目录即插件根（符合 KiraAI v3.5.1 安装器布局）；真实 233 服兼容、卡组自建/保存/查看/在线导入、非法预设清理、233 禁卡表自动检测（含自建卡组逐张标注）、工具面精简与全链路复检均已完成，详见文末折叠的「更新日志」。
 
 ---
 
@@ -51,8 +51,9 @@ Registered 4 hooks ...
 - **宝可梦**：主 LLM 用：
   - `game_play(game="pokemon_pyboy", goal="...")`
   - `game_inspect(scope="state")` / `game_state`：位置/朝向/徽章/金钱/地点/队伍(物种/等级/HP/状态/招式/PP)/背包/对话文本/菜单光标/战斗双方/附近实体。
-  - `game_direct(kind="command", action="confirm|cancel|menu|move_up|move_down|move_left|move_right|wait", game=...)` 或 `game_chain` 连招；`game_pkm_team`、`game_pkm_use_item`（附背包与手动指引）。
+  - `game_direct(kind="command", action="confirm|cancel|menu|move_up|move_down|move_left|move_right|wait", game=...)` 或 `game_chain` 连招；队伍/背包直接用 `game_inspect(scope=state)`（已含队伍与背包）。
   - 手动模式下每次状态变化（位置/对话/菜单/战斗 HP 等）会在 `manual_prompt_interval`（默认 3 秒）后提醒主 LLM 继续操作；可设为 0 关闭。
+- **工具面精简（默认 7 个）**：合并粒度下只保留 5 个通用核心工具 + YGO 双工具；宝可梦不再注入冗余的 `game_pkm_team/use_item`（`game_inspect(scope=state)` 已含队伍/背包，手动输入用 `game_direct`）；泰拉瑞亚合并为单个 `game_tb(action=start|stop)`，且仅在其引擎运行时注入（YGO 因需安装/组卡保持启用即注入）。
 - **缓存友好**：搭车注入是 `persist=False` 的独立 `chat_env` Prompt，不改共享提示词；框架会把动态块搬到最新用户消息旁，系统前缀稳定可缓存。
 - **被拒 / 非法动作如实报错**，不会假装成功。
 - 被打断/房间事件/需要决策会通知到发起会话，唤醒主 LLM 继续（`need_input` 在决策指纹变化时立即触发；相同指纹 30 秒后最多重提醒一次；房间事件按内容去重，不会被同类限流吞掉）。
@@ -167,6 +168,7 @@ python3 tests/consistency_check.py        # 前后端 schema/HTML/main 一致性
 python3 tests/webui_contract_test.py      # WebUI 路由/DOM/JS 语法/安全转义 28 项
 python3 tests/deck_api_test.py            # 组卡保存/查看/选卡/在线导入/禁卡检测/预设清理 61 项
 python3 tests/preset_check_test.py        # 233 禁卡表自动检测/自建卡检测/缓存/文件同步 27 项
+python3 tests/tool_surface_test.py        # 工具面合并/懒注入/泰拉瑞亚合并 18 项
 KIRAAI_ROOT=/path/to/KiraAI python3 tests/kira_real_load_test.py  # 真实 KiraAI v3.5.1 加载 21 项
 python3 tests/ygo_installer_test.py       # 桥安装器 11 项（需已安装桥目录，可用 YGO_TEST_BRIDGE_DIR）
 python3 tests/ygo_readiness_test.py       # 开箱链路/房间事件/轮询/注入 17 项
@@ -180,6 +182,13 @@ sh scripts/install_ygo_bridge.sh          # 从零一键安装真实桥并自测
 
 <details>
 <summary>点击展开更新日志（默认折叠）</summary>
+
+### v1.3.6（工具面精简 + 懒注入）
+
+- **移除冗余宝可梦工具**：`game_pkm_team` 与 `game_state` 队伍信息完全重复；`game_pkm_use_item` 未实现自动使用（仅返回背包+手动指引），且 `game_state` 已输出背包与队伍。两个工具不再注册/注入，宝可梦直接用 `game_inspect(scope=state)` + `game_direct(kind=command)` + `game_chain`。
+- **合并泰拉瑞亚工具**：`game_tb_start` / `game_tb_stop` → `game_tb(action=start|stop)`；非 YGO 专用工具仅在对应引擎运行时注入（YGO 启用即注入，保证安装/组卡/进房可用）。
+- **默认主 LLM 工具表**：启用 YGO+宝可梦时从 9 个降为 **7 个**（5 通用 + 2 YGO），默认工具 schema 总量约 5725 → 5360 chars（再省 ~6%）；全部功能语义由通用工具与 YGO 工具完整覆盖。
+- **验证**：新增 `tests/tool_surface_test.py`（18 项）；全量回归 630 项通过。
 
 ### v1.3.5（自建卡组禁卡表检测 + 标注具体卡）
 

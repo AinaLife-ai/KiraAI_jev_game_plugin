@@ -61,6 +61,12 @@ STRATEGY_STAGES = {
     "generic_http": {"running"},
 }
 
+# Game-specific tools that must be injected as soon as the game is enabled
+# (YGO needs install/deck/room tools before an engine exists). Other games
+# only get their extra tools while their engine is actually running, saving
+# tool-schema tokens in unrelated chats.
+EAGER_GAME_TOOLS = {"ygo_engine"}
+
 
 class KiraGameAgentPlugin(BasePlugin):
     def __init__(self, ctx, cfg: dict):
@@ -783,7 +789,7 @@ class KiraGameAgentPlugin(BasePlugin):
         if game == "pokemon_pyboy":
             return ("宝可梦引擎已就绪（" + mode_text + "）。用 game_inspect(scope=state) 查看当前状态（位置/队伍/对话/战斗），"
                     "game_direct(kind=command, action=confirm|cancel|menu|move_up|move_down|move_left|move_right|wait) 操作，"
-                    "或 game_chain 连招；也可用 game_pkm_team / game_pkm_use_item。每步动作后会有需要操作的提示。"
+                    "或 game_chain 连招；队伍/背包用 game_inspect(scope=state) 看。每步动作后会有需要操作的提示。"
                     + (f" 当前目标：{goal}" if goal else ""))
         return f"已开始游玩 {game}（{mode_text}）" + (f"，目标：{goal}" if goal else "") + "。可用 game_state 查看实时情况。"
 
@@ -1140,11 +1146,18 @@ class KiraGameAgentPlugin(BasePlugin):
         # 1. tools
         tool_set = getattr(req, "tool_set", None)
         if tool_set is not None:
-            games = list(self.bridge_cfg["enabled_games"])
+            running_games = []
             for eid in self.sessions.engines_for(sid):
                 eng = self.engines.get(eid)
-                if eng is not None and eng.game and eng.game not in games:
-                    games.append(eng.game)
+                if eng is not None and eng.game and eng.game not in running_games:
+                    running_games.append(eng.game)
+            games = [
+                g for g in self.bridge_cfg["enabled_games"]
+                if g in EAGER_GAME_TOOLS or g in running_games
+            ]
+            for g in running_games:
+                if g not in games:
+                    games.append(g)
             for game in games:
                 for t in self._tools_for(game):
                     if tool_set.get(t.name) is None:
@@ -1334,47 +1347,6 @@ class KiraGameAgentPlugin(BasePlugin):
 
     async def _ygo_duel_info(self, event) -> str:
         return await self._ygo_duel_op(event, "state")
-
-    def _pkm_engine(self, sid: str):
-        eng = self._default_engine(sid, "pokemon_pyboy") or self._default_engine(sid, "mgba_http")
-        return eng
-
-    async def _pkm_use_item(self, event, item: str) -> str:
-        eng = self._pkm_engine(event.sid)
-        if eng is None or eng.adapter is None:
-            return "宝可梦引擎未运行。先 game_play(game=pokemon_pyboy|mgba_http)。"
-        item = str(item or "").strip()
-        if not item:
-            return "请提供道具名（如 Potion）。"
-        try:
-            if hasattr(eng.adapter, "use_item"):
-                ok = await asyncio.to_thread(eng.adapter.use_item, item)
-                if ok:
-                    eng.record_manual(f"use_item:{item}")
-                    return f"已尝试使用道具 {item}（请用 game_state 确认结果）。"
-                return f"使用道具 {item} 失败（可能未在菜单中或道具不存在）。"
-            snap = await asyncio.to_thread(eng.adapter.get_state) or {}
-            bag = ((snap.get("player") or {}).get("bag") or []) if isinstance(snap.get("player"), dict) else []
-            bag_text = ", ".join(f"{b.get('name')}x{b.get('qty')}" for b in bag[:12]) or "（空）"
-            return (f"该适配器不支持按名自动选道具。当前背包：{bag_text}。"
-                    "请用 game_direct(kind=command) 手动操作：menu 打开菜单 → move_down 选到 ITEM → confirm，"
-                    "再用 move_up/move_down/confirm 选择道具与目标，最后用 game_inspect(scope=state) 确认。")
-        except Exception as e:  # noqa: BLE001
-            return f"使用道具失败: {e}"
-
-    async def _pkm_team(self, event) -> str:
-        eng = self._pkm_engine(event.sid)
-        if eng is None or eng.adapter is None:
-            return "宝可梦引擎未运行。"
-        snap = await asyncio.to_thread(eng.adapter.get_state) or {}
-        party = (snap.get("player") or {}).get("party", [])
-        if not party:
-            return "暂无队伍信息。"
-        return "\n".join(
-            f"#{i+1} {p.get('species')} Lv{p.get('level')} "
-            f"HP {p.get('hp')}/{p.get('max_hp', '?')} 状态{p.get('status', 0)}"
-            for i, p in enumerate(party)
-        )
 
     async def _tb_start(self, event) -> str:
         eng = self._default_engine(event.sid, "terrablind_http")
