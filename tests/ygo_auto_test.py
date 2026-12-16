@@ -133,15 +133,18 @@ async def run_auto(port, backend, seconds=6.0):
                          on_event=lambda k, p: None)
     await eng.start()
     await asyncio.sleep(seconds)
+    room = mock.STATE.rooms.get("auto")
+    room_log = list(room.log) if room else []
     await eng.stop()
-    return adapter, eng, rejected
+    room_still_there = "auto" in mock.STATE.rooms
+    return adapter, eng, rejected, room_log, room_still_there
 
 
 async def main():
     srv, port = start_bridge()
     try:
         backend = AutoBackend()
-        adapter, eng, rejected = await run_auto(port, backend)
+        adapter, eng, rejected, room_log, room_removed = await run_auto(port, backend)
         check("auto backend used", backend.stats["sent"] > 0, str(backend.stats["sent"]))
         check("one question per decision", all(list(q) == ["next_action"] for q in backend.questions),
               str([list(q) for q in backend.questions][:3]))
@@ -153,16 +156,16 @@ async def main():
         check("engine recorded real actions", bool(eng.recent_decisions), "no decisions")
         check("no stale-option skips", not any(d.get("skipped") == "stale_option" for d in eng.recent_decisions),
               str([d for d in eng.recent_decisions if d.get("skipped")])[:200])
-        check("auto loop actually summoned", any("召唤" in line or "盖放" in line for line in mock.STATE.rooms["auto"].log),
-              str(mock.STATE.rooms["auto"].log[:6]))
-        check("duel progressed (LP/log)", len(mock.STATE.rooms["auto"].log) > 8,
-              str(len(mock.STATE.rooms["auto"].log)))
+        check("auto loop actually summoned", any("召唤" in line or "盖放" in line for line in room_log),
+              str(room_log[:6]))
+        check("duel progressed (LP/log)", len(room_log) > 8, str(len(room_log)))
         check("last_error clean", adapter.last_error == "", adapter.last_error)
+        check("stop leaves room (no AI takeover)", room_removed is False, str(room_removed))
 
         # Same setup with a keyless backend: must NOT auto-play.
         mock.STATE.rooms.clear()
         lazy = AutoBackend(has_key=False)
-        adapter2, eng2, rejected2 = await run_auto(port, lazy, seconds=1.0)
+        adapter2, eng2, rejected2, room_log2, room_removed2 = await run_auto(port, lazy, seconds=1.0)
         check("keyless backend -> no auto requests", lazy.stats["sent"] == 0, str(lazy.stats["sent"]))
         check("keyless backend -> manual fallback", eng2._decision_enabled() is False)
         check("keyless backend -> no auto actions", not eng2.recent_decisions)

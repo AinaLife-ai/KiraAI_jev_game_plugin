@@ -286,9 +286,9 @@ class DecisionEngine:
         await self.pause()
         if self.adapter:
             try:
-                self.adapter.stop()
-            except Exception:  # noqa: BLE001
-                pass
+                await asyncio.to_thread(self.adapter.stop)
+            except Exception as e:  # noqa: BLE001
+                log.warning("adapter stop failed: %s", e)
 
     def swap_adapter(self, adapter) -> None:
         """Hot-swap adapter after config change; stops the previous one."""

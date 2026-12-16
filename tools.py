@@ -62,13 +62,14 @@ def build_tools_for(game: str, plugin) -> list[BaseTool]:
 class GameYgo(BaseTool):
     name = "game_ygo"
     description = (
-        "游戏王（与真实玩家网络对战，无需 Jev/EDOPro）：查卡/组卡/导入卡组/建房/进房/准备/开始/退房/聊天。"
+        "游戏王（与真实玩家网络对战，无需 Jev/EDOPro）：查卡/组卡/导入卡组/查看卡组/建房/进房/准备/开始/退房/聊天。"
         "若桥未连接，先 op=install_bridge 自动下载安装并启动真实引擎桥（完成后会通知你），op=bridge_status 查进度。"
         "【聊天收到房间号】用户在聊天里发来 YGO 房间号/房名（例如「房间号 1234」「房号 xxx，来打牌」「来 233 服 1234 房」）时，"
         "立刻调用 game_ygo op=join room=<原样房间号/房名>（默认公共服 s1.ygo233.com:233；不确定就留空 server），"
         "进房后按返回提示立即 op=ready；若返回说明你是房主且双方 ready，则 op=start；"
         "返回里会带「玩家 / 对手」名字，请把对手是谁告诉用户。"
-        "完整流程 op=decks 看卡组 / op=find_cards 按卡名查卡密 → op=build_deck 用 .ydk 文本/文件路径或卡密/卡名组卡 → "
+        "完整流程 op=decks 看卡组 / op=show_deck 看卡组内容 / op=find_cards 按卡名或卡密查卡 → "
+        "op=build_deck 用 .ydk 文本/本机文件/在线 .ydk 链接（ydk_url）/卡密或卡名组卡（自动保存并设为当前卡组）→ "
         "op=host 建房（room 留空自动命名，把房间名发给用户/对手）或 op=join 进房（room 留空随机匹配；默认公共服 s1.ygo233.com:233）→ "
         "op=ready 准备 → 房主 op=start 开始。对局内用 game_ygo_duel。"
     )
@@ -77,24 +78,25 @@ class GameYgo(BaseTool):
         "properties": {
             "op": {
                 "type": "string",
-                "enum": ["install_bridge", "bridge_status", "decks", "find_cards", "build_deck", "rooms",
+                "enum": ["install_bridge", "bridge_status", "decks", "show_deck", "find_cards", "build_deck", "rooms",
                          "host", "join", "set_deck", "ready", "start", "leave", "surrender", "chat"],
-                "description": "decks 卡组列表 / find_cards 查卡 / build_deck 组卡/导入 .ydk / rooms 当前房间 / "
-                               "host 建房 / join 进房（空 room=随机匹配）/ set_deck 选卡组 / ready 准备 / "
-                               "start 房主开始 / leave 退房 / surrender 投降 / chat 房间聊天",
+                "description": "decks 卡组列表 / show_deck 查看卡组内容 / find_cards 查卡 / build_deck 组卡/导入 .ydk / "
+                               "rooms 当前房间 / host 建房 / join 进房（空 room=随机匹配）/ set_deck 选卡组 / "
+                               "ready 准备 / start 房主开始 / leave 退房 / surrender 投降 / chat 房间聊天",
             },
             "room": {"type": "string", "description": "host/join 的房间名。聊天里用户发来的房间号/房名请原样填入（如「1234」「M#竞技」）；host 留空自动命名；join 留空随机匹配"},
-            "deck": {"type": "string", "description": "卡组 .ydk 文件名（host/join/set_deck 用）"},
+            "deck": {"type": "string", "description": "卡组 .ydk 文件名（host/join/set_deck/show_deck 用）"},
             "name": {"type": "string", "description": "build_deck 的卡组名，如 blackwing；也是 find_cards 的兼容关键词"},
             "server": {"type": "string", "description": "YGOPro 服务器 host:port（留空用配置/默认公共服 s1.ygo233.com:233）"},
             "password": {"type": "string", "description": "房间密码（有密码的房间；233服房间设置写在 room 里如 M#房名）"},
             "mode": {"type": "string", "enum": ["network"], "description": "network 联机打真人（唯一模式）"},
-            "main": {"type": "string", "description": "build_deck：主卡组（卡密或卡名，逗号/换行分隔，40-60 张）"},
+            "main": {"type": "string", "description": "build_deck：主卡组（卡密或卡名，逗号/换行分隔，支持「黑魔术师x3」，40-60 张）"},
             "extra": {"type": "string", "description": "build_deck：额外卡组（卡密或卡名，≤15）"},
             "side": {"type": "string", "description": "build_deck：副卡组（卡密或卡名，≤15）"},
-            "ydk": {"type": "string", "description": "build_deck：完整 .ydk 文本（#main/#extra/!side），优先于 main 等"},
+            "ydk": {"type": "string", "description": "build_deck：.ydk 文本（#main/#extra/!side，也支持纯卡密/卡名列表），优先于 main 等"},
+            "ydk_url": {"type": "string", "description": "build_deck：在线 .ydk 文本链接（http/https，GitHub raw / 卡组站导出直链等）；插件会下载并导入"},
             "ydk_path": {"type": "string", "description": "build_deck：KiraAI 所在机器上的 .ydk 文件路径（自动读取导入）"},
-            "q": {"type": "string", "description": "find_cards：卡名关键词（支持中英文/部分匹配）"},
+            "q": {"type": "string", "description": "find_cards：卡名关键词（简中卡库，可部分匹配）或卡密"},
             "exact": {"type": "boolean", "description": "find_cards：是否精确匹配卡名（默认 false）"},
             "limit": {"type": "integer", "description": "find_cards：返回条数（默认 10）"},
             "message": {"type": "string", "description": "op=chat 时发给房间的文字"},

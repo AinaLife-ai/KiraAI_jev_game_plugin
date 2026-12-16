@@ -10,7 +10,8 @@
   body { background:var(--bg); color:var(--fg); font:14px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif; padding:24px; }
   h1 { font-size:20px; margin-bottom:4px; }
   .sub { color:var(--dim); margin-bottom:20px; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:16px; align-items:start; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr)); gap:16px; align-items:start; }
+  @media (max-width:640px) { body { padding:12px; } .panel { padding:12px; } h1 { font-size:18px; } }
   .panel { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:16px; min-width:0; }
   .panel h2 { font-size:14px; color:var(--acc); margin-bottom:12px; text-transform:uppercase; letter-spacing:.04em; }
   label { display:block; margin:10px 0 4px; color:var(--dim); font-size:12px; }
@@ -189,10 +190,11 @@
     </div>
     <button class="save" onclick="saveYgo()">保存 YGO 设置（热生效）</button>
     <hr>
-    <label>导入 / 组卡 .ydk（支持粘贴 .ydk 文本、本机路径或卡密/卡名列表）</label>
+    <label>导入 / 组卡（支持 .ydk 文本、在线 .ydk 链接或本机路径；也可直接填卡密或卡名列表，如「黑魔术师x3,魔术师之杖x3,…」；额外/副卡组用 #extra/!side）</label>
     <input type="text" id="deck_name" placeholder="卡组名，如 mydeck.ydk">
-    <textarea id="deck_ydk" style="min-height:90px" placeholder="#main&#10;46986414&#10;89631139&#10;...&#10;#extra&#10;!side"></textarea>
+    <textarea id="deck_ydk" style="min-height:90px" placeholder="#main&#10;46986414&#10;89631139&#10;...&#10;#extra&#10;!side&#10;或：黑魔术师x3, 魔术师之杖x3, ..."></textarea>
     <input type="text" id="deck_path" placeholder="或本机 .ydk 文件路径（/path/to/deck.ydk）" style="margin-top:6px">
+    <input type="text" id="deck_url" placeholder="或在线 .ydk 链接（https://.../deck.ydk，raw 文本）" style="margin-top:6px">
     <div class="row" style="margin-top:8px">
       <button class="save" style="flex:1;margin-top:0" onclick="importDeck()">上传/导入卡组</button>
       <button class="ghost" style="flex:1" onclick="listDecks()">查看卡组列表</button>
@@ -241,6 +243,9 @@ async function j(method, path, body) {
 }
 
 function el(id) { return document.getElementById(id); }
+function esc(v) {
+  return String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
 function numOr(id, def) {
   const v = parseFloat(el(id).value);
   return Number.isFinite(v) ? v : def;
@@ -263,10 +268,10 @@ async function loadStatus() {
         const e = st[k] || {};
         const run = e.running;
         return `<div class="status-line" style="border:1px solid var(--border);border-radius:8px;padding:8px;margin-bottom:8px">
-          <b>${k}</b> <span class="pill ${run ? "ok" : "dim"}">${run ? "运行中" : "已暂停"}</span>
+          <b>${esc(k)}</b> <span class="pill ${run ? "ok" : "dim"}">${run ? "运行中" : "已暂停"}</span>
           <span class="pill ${e.connected ? "ok" : "err"}">${e.connected ? "已连接" : "未连接"}</span>
           <span class="pill dim">${e.auto ? "自动" : "主LLM"}</span><br>
-          <span style="color:var(--dim);font-size:12px">循环 ${e.loop_count||0} · 目标: ${e.goal || "—"} · 最近动作: ${e.last_action || "—"}${e.error ? " · 错误: " + e.error : ""}</span>
+          <span style="color:var(--dim);font-size:12px">循环 ${e.loop_count||0} · 目标: ${esc(e.goal || "—")} · 最近动作: ${esc(e.last_action || "—")}${e.error ? " · 错误: " + esc(e.error) : ""}</span>
         </div>`;
       }).join("");
     }
@@ -382,7 +387,7 @@ async function loadProviders() {
     const sel = el("kira_provider_id");
     const cur = sel.value;
     sel.innerHTML = '<option value="">（未选择）</option>' +
-      (d.providers || []).map(p => `<option value="${p.id}" ${p.id === cur ? "selected" : ""}>${p.name} · ${p.base_url || "官方"} ${p.has_key ? "🔑" : "⚠️无key"}</option>`).join("");
+      (d.providers || []).map(p => `<option value="${esc(p.id)}" ${p.id === cur ? "selected" : ""}>${esc(p.name)} · ${esc(p.base_url || "官方")} ${p.has_key ? "🔑" : "⚠️无key"}</option>`).join("");
   } catch (e) { console.error(e); }
 }
 
@@ -492,13 +497,20 @@ async function importDeck() {
     name: el("deck_name").value.trim() || "import.ydk",
     ydk: el("deck_ydk").value,
     ydk_path: el("deck_path").value.trim(),
+    ydk_url: el("deck_url").value.trim(),
   };
   el("deck_status").textContent = "导入中…";
   try {
     const r = await j("POST", "/ygo/decks/import", body);
-    el("deck_status").textContent = r.ok
-      ? `已导入 ${r.name}（主${r.main}/额外${r.extra}/副${r.side}），并设为当前默认卡组`
-      : ("导入失败: " + (r.error || JSON.stringify(r)));
+    if (!r.ok) {
+      el("deck_status").textContent = "导入失败: " + (r.error || JSON.stringify(r));
+      return;
+    }
+    const selected = r.selected !== false;
+    if (selected && r.name) el("ygo_deck").value = r.name;
+    el("deck_status").textContent =
+      `已导入 ${r.name}（主${r.main}/额外${r.extra}/副${r.side}）` +
+      (selected ? "，并设为当前默认卡组" : ("；" + (r.note || "未能设为当前卡组")));
   } catch (e) { el("deck_status").textContent = "导入失败: " + e; }
 }
 

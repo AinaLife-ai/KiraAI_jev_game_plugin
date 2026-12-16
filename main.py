@@ -170,6 +170,62 @@ class KiraGameAgentPlugin(BasePlugin):
             return True
         return game == "ygo_engine" and bool(self.ygo_cfg.get("ygo_auto", False))
 
+    def _write_config_file(self, merged: dict) -> bool:
+        """Persist the full plugin config without reinstantiate the plugin.
+
+        The WebUI's own /config API and deck-selection persistence need the
+        same write path: update the manager's in-memory map *and* the JSON
+        file, then let callers hot-apply runtime knobs."""
+        mgr = getattr(self.ctx, "plugin_mgr", None)
+        if mgr is None:
+            return False
+        try:
+            from core.plugin.manager import PLUGIN_CONFIG_DIR
+            import json as _json
+            PLUGIN_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            (PLUGIN_CONFIG_DIR / "KiraAI_jev_game_plugin.json").write_text(
+                _json.dumps(merged, indent=4, ensure_ascii=False), encoding="utf-8"
+            )
+            mgr.plugin_configs["KiraAI_jev_game_plugin"] = merged
+            return True
+        except Exception as e:  # noqa: BLE001
+            log.warning("persist config failed: %s", e)
+            return False
+
+    def remember_ygo_deck(self, deck_name: str) -> bool:
+        """Make a deck the default in runtime + persisted config (if available)."""
+        deck_name = str(deck_name or "").strip()
+        if not deck_name:
+            return False
+        merged = dict(self._cfg)
+        sec = dict(merged.get("section_ygo") or {})
+        sec["ygo_deck"] = deck_name
+        merged["section_ygo"] = sec
+        mgr = getattr(self.ctx, "plugin_mgr", None)
+        if mgr is not None:
+            try:
+                current = mgr.get_plugin_config("KiraAI_jev_game_plugin")
+                if isinstance(current, dict) and current:
+                    merged = dict(current)
+                    sec = dict(merged.get("section_ygo") or {})
+                    sec["ygo_deck"] = deck_name
+                    merged["section_ygo"] = sec
+            except Exception as e:  # noqa: BLE001
+                log.warning("read config before deck persist failed: %s", e)
+        self._cfg = merged
+        self.ygo_cfg["ygo_deck"] = deck_name
+        persisted = self._write_config_file(merged) if mgr is not None else False
+        for eid, eng in list(self.engines.items()):
+            if getattr(eng, "game", "") == "ygo_engine":
+                adapter = getattr(eng, "adapter", None)
+                if adapter is not None and hasattr(adapter, "_deck"):
+                    try:
+                        adapter._deck = deck_name
+                    except Exception:  # noqa: BLE001
+                        pass
+                self._engine_adapter_sigs[eid] = self._adapter_sig("ygo_engine")
+        return persisted
+
     def _plugin_data_dir(self) -> str:
         try:
             getter = getattr(self.ctx, "get_plugin_data_dir", None)
@@ -315,6 +371,7 @@ class KiraGameAgentPlugin(BasePlugin):
                     subfolder=self.laya_cfg["subfolder"],
                     device=self.laya_cfg["device"],
                     local_model_path=self.laya_cfg["local_model_path"],
+                    hf_mirror=self.laya_cfg["hf_mirror"],
                 )
         if self.notify:
             self.notify.min_interval = self.notify_cfg["min_interval"]
@@ -323,6 +380,8 @@ class KiraGameAgentPlugin(BasePlugin):
         merged["game_instructions"] = self.playbook_cfg["game_instructions"]
         merged["manual_prompt_interval"] = self.bridge_cfg["manual_prompt_interval"]
         for eid, eng in list(self.engines.items()):
+            eng.client = self.client
+            eng._backend_checked_at = 0.0
             eng.apply_cfg({**merged, "auto_decision": self._auto_enabled(eng.game)})
             eng.strategy_stages = self._strategy_stages_for(eng.game)
             eng.advisory = self._advisory_emit if self.jev_cfg.get("strategy_advisory", True) else None
@@ -1484,7 +1543,7 @@ class KiraGameAgentPlugin(BasePlugin):
 
     @register.api(method="POST", path="/ygo_bridge/install", auth=True, summary="一键安装/更新 YGO 桥")
     async def api_ygo_bridge_install(self, body: dict = None):
-        ok, message = self.ygo_installer.install(auto_start=True)
+        ok, message = await asyncio.to_thread(self.ygo_installer.install, auto_start=True)
         return {"ok": ok, "message": message}
 
     @register.api(method="POST", path="/ygo_bridge/start", auth=True, summary="启动 YGO 桥")
@@ -1527,6 +1586,7 @@ class KiraGameAgentPlugin(BasePlugin):
         name = str(body.get("name") or "import.ydk").strip()
         ydk_text = str(body.get("ydk") or "")
         ydk_path = str(body.get("ydk_path") or "").strip()
+        ydk_url = str(body.get("ydk_url") or body.get("url") or "").strip()
         if ydk_path and not ydk_text:
             try:
                 from pathlib import Path as _P
@@ -1536,13 +1596,20 @@ class KiraGameAgentPlugin(BasePlugin):
                 )
             except Exception as e:  # noqa: BLE001
                 return {"ok": False, "error": f"读取 .ydk 文件失败: {e}"}
-        from .ygo_agent import _deck_zones, _resolve_card_names
+        from .ygo_agent import _deck_zones, _fetch_deck_text_from_url, _resolve_card_names
+        if ydk_url and not ydk_text:
+            try:
+                ydk_text = await asyncio.to_thread(_fetch_deck_text_from_url, ydk_url)
+            except Exception as e:  # noqa: BLE001
+                return {"ok": False, "error": f"下载在线卡组失败: {e}"}
         from .ygo_ops import validate_deck
         adapter = create_adapter("ygo_engine", self._adapter_cfg("ygo_engine"))
         if adapter is None:
             return {"ok": False, "error": "无法创建 YGO 适配器"}
-        zones = _deck_zones(str(body.get("main") or ""), str(body.get("extra") or ""),
-                            str(body.get("side") or ""), ydk_text)
+        zones = _deck_zones(
+            str(body.get("main") or ""), str(body.get("extra") or ""),
+            str(body.get("side") or ""), ydk_text,
+        )
         zones, err = await _resolve_card_names(adapter, zones)
         if err:
             return {"ok": False, "error": err}
@@ -1553,28 +1620,16 @@ class KiraGameAgentPlugin(BasePlugin):
         if not res.get("ok") or res.get("error"):
             return {"ok": False, "error": str(res.get("error") or "组卡失败")}
         deck_name = str(res.get("name") or name)
-        # Persist as the configured default deck and mark current.
-        try:
-            mgr = getattr(self.ctx, "plugin_mgr", None)
-            if mgr is not None:
-                current = mgr.get_plugin_config("KiraAI_jev_game_plugin")
-                merged = dict(current)
-                sec = dict(merged.get("section_ygo") or {})
-                sec["ygo_deck"] = deck_name
-                merged["section_ygo"] = sec
-                from core.plugin.manager import PLUGIN_CONFIG_DIR
-                import json as _json
-                PLUGIN_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-                (PLUGIN_CONFIG_DIR / "KiraAI_jev_game_plugin.json").write_text(
-                    _json.dumps(merged, indent=4, ensure_ascii=False), encoding="utf-8"
-                )
-                mgr.plugin_configs["KiraAI_jev_game_plugin"] = merged
-                self._cfg = merged
-                self.ygo_cfg["ygo_deck"] = deck_name
-        except Exception as e:  # noqa: BLE001
-            log.warning("persist ygo deck failed: %s", e)
+        selected = await asyncio.to_thread(adapter.set_deck, deck_name)
+        note = ""
+        if selected:
+            self.remember_ygo_deck(deck_name)
+        else:
+            err_detail = str(getattr(adapter, "last_error", "") or "桥拒绝")
+            note = f"卡组已保存，但设为当前卡组失败：{err_detail}"
         return {"ok": True, "name": deck_name, "main": len(zones.get("main", [])),
-                "extra": len(zones.get("extra", [])), "side": len(zones.get("side", []))}
+                "extra": len(zones.get("extra", [])), "side": len(zones.get("side", [])),
+                "selected": bool(selected), "note": note}
 
     @register.api(method="GET", path="/config", auth=True, summary="当前配置")
     async def api_get_config(self):
@@ -1636,16 +1691,7 @@ class KiraGameAgentPlugin(BasePlugin):
                 merged[key] = value
         # Persist to the plugin config file (no framework restart — our
         # apply_cfg hot-applies to the running instance instead).
-        try:
-            from core.plugin.manager import PLUGIN_CONFIG_DIR
-            import json as _json
-            PLUGIN_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-            (PLUGIN_CONFIG_DIR / "KiraAI_jev_game_plugin.json").write_text(
-                _json.dumps(merged, indent=4, ensure_ascii=False), encoding="utf-8"
-            )
-            mgr.plugin_configs["KiraAI_jev_game_plugin"] = merged
-        except Exception as e:  # noqa: BLE001
-            log.warning("persist config failed: %s", e)
+        self._write_config_file(merged)
         self.apply_cfg(merged)
         return {"ok": True, "message": "配置已热更新", "applied_backend": self.backend_name}
 

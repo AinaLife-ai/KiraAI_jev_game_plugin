@@ -597,6 +597,55 @@ class YgoBridgeHandler(BaseHTTPRequestHandler):
                                   "side": len(d.get("side", []))})
                 self._send(200, {"ok": True, "decks": decks})
                 return
+            if path == "/cards":
+                q = str(params.get("q", "")).strip()
+                is_exact = str(params.get("exact", "")).lower() in ("1", "true")
+                try:
+                    limit = max(1, min(30, int(params.get("limit", "10") or 10)))
+                except ValueError:
+                    limit = 10
+                cards = []
+                if q:
+                    for cid, cname in CARD_IDS.items():
+                        ok = (cname == q if is_exact else q.lower() in cname.lower())
+                        if not ok:
+                            continue
+                        info = CARDS.get(cname, {})
+                        cards.append({
+                            "id": cid, "name": cname,
+                            "desc": info.get("effect_text", ""),
+                            "type": info.get("type", ""),
+                            "atk": info.get("atk", 0), "def": info.get("def", 0),
+                            "level": info.get("level", 0),
+                        })
+                    if not is_exact:
+                        cards.sort(key=lambda c: (0 if c["name"].lower() == q.lower() else 1, len(c["name"]), c["name"]))
+                self._send(200, {"ok": True, "cards": cards[:limit]})
+                return
+            if path == "/deck":
+                name = str(params.get("name", "") or "").strip()
+                if name and not name.endswith(".ydk"):
+                    name += ".ydk"
+                d = STATE.decks.get(name)
+                if not d:
+                    self._send(200, {"ok": False, "error": f"卡组不存在：{name}"})
+                    return
+                def group(zone):
+                    order, counts = [], {}
+                    for raw in d.get(zone, []):
+                        cid = str(raw)
+                        if cid not in counts:
+                            counts[cid] = 0
+                            order.append(cid)
+                        counts[cid] += 1
+                    return [{"id": cid, "name": CARD_IDS.get(cid, cid), "count": counts[cid]}
+                            for cid in order]
+                self._send(200, {"ok": True, "name": name,
+                                 "main": group("main"), "extra": group("extra"), "side": group("side"),
+                                 "main_count": len(d.get("main", [])),
+                                 "extra_count": len(d.get("extra", [])),
+                                 "side_count": len(d.get("side", []))})
+                return
             if path == "/rooms":
                 rooms = [{"name": r.name, "mode": r.mode, "players": [s.name for s in r.seats],
                           "started": r.started, "duel_active": r.duel_active}

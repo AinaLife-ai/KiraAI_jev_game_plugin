@@ -115,8 +115,9 @@ class LayaBackend:
     def _apply_mirror(self) -> None:
         if self.hf_mirror:
             os.environ["HF_ENDPOINT"] = self.hf_mirror
-        if self.hf_mirror:
             os.environ.setdefault("HF_HUB_ENABLE_HF_TRANSFER", "0")
+        else:
+            os.environ.pop("HF_ENDPOINT", None)
 
     def ensure_loaded(self) -> bool:
         """Load the Laya agent. Call only from a worker thread (may download
@@ -191,20 +192,29 @@ class LayaBackend:
         threading.Thread(target=worker, daemon=True).start()
 
     def set_model(self, model_id: str = "", subfolder: str = "", device: str = "",
-                  local_model_path: str = "") -> None:
+                  local_model_path: str = "", hf_mirror: Optional[str] = None) -> None:
         """Hot-reload to a different checkpoint (e.g. multilingual)."""
-        if model_id:
+        reload_needed = False
+        if model_id and model_id != self.model_id:
             self.model_id = model_id
-        if subfolder is not None:
+            reload_needed = True
+        if subfolder is not None and subfolder != self.subfolder:
             self.subfolder = subfolder
-        if device:
+            reload_needed = True
+        if device and device != self.device:
             self.device = device
-        if local_model_path is not None:
+            reload_needed = True
+        if local_model_path is not None and local_model_path != self.local_model_path:
             self.local_model_path = local_model_path
-        with self._lock:
-            self._agent = None
-            self._pending = None
-        self._load_error = None
+            reload_needed = True
+        if hf_mirror is not None and hf_mirror != self.hf_mirror:
+            self.hf_mirror = hf_mirror
+            self._apply_mirror()
+        if reload_needed:
+            with self._lock:
+                self._agent = None
+                self._pending = None
+            self._load_error = None
 
     # ---- invoke -----------------------------------------------------
 

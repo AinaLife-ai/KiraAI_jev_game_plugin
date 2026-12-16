@@ -464,13 +464,40 @@ def format_duel_state(
         lines.append("最近公开事件: " + " | ".join(str(x)[:70] for x in log[-max_log:]))
     return "\n".join(lines)
 
-def format_decks(payload: Any) -> str:
-    """Compact deck list for the LLM."""
+def _deck_name(d: Any) -> str:
+    if isinstance(d, dict):
+        return str(d.get("name", "?"))
+    return str(d)
+
+
+def format_decks(payload: Any, current: str = "") -> str:
+    """Compact deck list for the LLM.
+
+    User-created decks (and the currently selected deck) come first so a bot
+    that just saved a deck can always see it even when the bridge ships 60+
+    built-in AI presets. The old fixed 40-line cut hid every new user deck.
+    """
     decks = payload.get("decks") if isinstance(payload, dict) else payload
     if not isinstance(decks, list) or not decks:
         return "桥未返回可用卡组。可用 op=build_deck 上传 .ydk 组卡。"
+    current = str(current or "").strip()
+
+    def _same(name: str) -> bool:
+        if not current:
+            return False
+        base = name[:-4] if name.endswith(".ydk") else name
+        return current in (name, base, base + ".ydk")
+
+    def sort_key(d: Any) -> tuple:
+        name = _deck_name(d)
+        is_current = _same(name)
+        is_user = not name.startswith("AI_") and name != "AI_BlueEyes.ydk"
+        return (0 if is_current else 1 if is_user else 2, name.lower())
+
+    ordered = sorted(decks, key=sort_key)
     lines = []
-    for d in decks[:40]:
+    limit = 40
+    for d in ordered[:limit]:
         if isinstance(d, dict):
             name = d.get("name", "?")
             counts = ""
@@ -483,11 +510,44 @@ def format_decks(payload: Any) -> str:
                     parts.append(f"{key}{v}")
             if parts:
                 counts = " (" + "/".join(parts) + ")"
-            lines.append(f"- {name}{counts}")
+            mark = " ← 当前" if _same(str(name)) else ""
+            lines.append(f"- {name}{counts}{mark}")
         else:
-            lines.append(f"- {d}")
-    more = f"\n…共 {len(decks)} 套" if len(decks) > 40 else ""
-    return "可用卡组:\n" + "\n".join(lines) + more
+            mark = " ← 当前" if _same(str(d)) else ""
+            lines.append(f"- {d}{mark}")
+    more = len(ordered) - limit
+    if more > 0:
+        lines.append(f"…还有 {more} 套未列出（共 {len(decks)} 套；自己的卡组优先显示）")
+    if current:
+        lines.insert(0, f"当前卡组：{current}")
+    return "可用卡组:\n" + "\n".join(lines)
+
+
+def format_deck_detail(res: Any) -> str:
+    """Show one deck's grouped cards (names + counts + card passwords)."""
+    if not isinstance(res, dict) or not res.get("ok") or res.get("error"):
+        err = res.get("error") if isinstance(res, dict) else ""
+        return f"读取卡组失败：{err or '桥未返回数据'}"
+    name = res.get("name", "?")
+    lines = [f"卡组 {name}：主{res.get('main_count', 0)}/额外{res.get('extra_count', 0)}/副{res.get('side_count', 0)}"]
+    for zone, title in (("main", "主卡组"), ("extra", "额外卡组"), ("side", "副卡组")):
+        cards = res.get(zone) or []
+        if not cards:
+            lines.append(f"{title}: 无")
+            continue
+        parts = []
+        for c in cards:
+            if isinstance(c, dict):
+                cname = str(c.get("name") or c.get("id") or "?")
+                cid = str(c.get("id") or "")
+                cnt = c.get("count", 1)
+                suffix = f" x{cnt}" if cnt and cnt != 1 else ""
+                id_part = f" ({cid})" if cid and cid != cname else ""
+                parts.append(f"{cname}{suffix}{id_part}")
+            else:
+                parts.append(str(c))
+        lines.append(f"{title}: " + "，".join(parts))
+    return "\n".join(lines)
 
 
 # ---- .ydk deck text -----------------------------------------------------

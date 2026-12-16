@@ -80,11 +80,15 @@ if (-not (Test-Path $Cdb)) {
 $Run = Join-Path $Dir "run_bridge.ps1"
 @"
 `$ErrorActionPreference = 'Stop'
+if (-not `$env:DOTNET_GCHeapHardLimit) { `$env:DOTNET_GCHeapHardLimit = '0x20000000' }
 `$Port = if (`$env:YGO_BRIDGE_PORT) { [int]`$env:YGO_BRIDGE_PORT } else { $Port }
 & dotnet "$Out\KiraYgoBridge.dll" --port `$Port --asset "$Out" --cdb "$Cdb" `$args
 "@ | Set-Content -Encoding UTF8 $Run
 $Self = Join-Path $Dir "selftest.ps1"
-@" & dotnet "$Out\KiraYgoBridge.dll" --selftest --asset "$Out" --cdb "$Cdb" "@ | Set-Content -Encoding UTF8 $Self
+@"
+if (-not `$env:DOTNET_GCHeapHardLimit) { `$env:DOTNET_GCHeapHardLimit = '0x20000000' }
+& dotnet "$Out\KiraYgoBridge.dll" --selftest --asset "$Out" --cdb "$Cdb" `$args
+"@ | Set-Content -Encoding UTF8 $Self
 
 Log "完成！"
 Log "启动桥:   powershell -File $Run"

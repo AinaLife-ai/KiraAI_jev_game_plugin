@@ -23,6 +23,7 @@ from .ygo_ops import (
     act_payload,
     deck_summary,
     describe_option,
+    format_deck_detail,
     format_decks,
     format_duel_state,
     match_action,
@@ -128,14 +129,20 @@ def _option_ref_for(snap: dict, action: dict) -> str:
 
 
 def _deck_zones(main: str = "", extra: str = "", side: str = "", ydk: str = "") -> dict:
+    # Standard .ydk files always carry at least one zone header. Anything
+    # else (card-name list / comma list / ids without headers) is treated as
+    # a main-deck list so the WebUI upload and build_deck share one parser.
     if ydk:
-        return parse_ydk(ydk)
+        if re.search(r"(?mi)^\s*(?:#main|#extra|!side)\b", str(ydk)):
+            return parse_ydk(ydk)
+        main = "\n".join([str(main or ""), str(ydk)])
+        ydk = ""
 
     def split(text: str) -> list[str]:
         raw = [
             c.strip()
             for c in str(text or "").replace("，", ",").replace("\n", ",").replace("；", ",").split(",")
-            if c.strip()
+            if c.strip() and not c.strip().startswith(("#", "!"))
         ]
         out = []
         for tok in raw:
@@ -149,9 +156,56 @@ def _deck_zones(main: str = "", extra: str = "", side: str = "", ydk: str = "") 
     return {"main": split(main), "extra": split(extra), "side": split(side)}
 
 
+def _fetch_deck_text_from_url(url: str, timeout: float = 15.0) -> str:
+    """Download a .ydk text file from an http(s) URL (raw file / deck export)."""
+    from urllib.parse import urlparse
+    u = str(url or "").strip()
+    parsed = urlparse(u)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError("仅支持 http/https 链接")
+    if len(u) > 2000:
+        raise ValueError("链接过长")
+    import requests
+    sess = requests.Session()
+    if (parsed.hostname or "").lower() in ("127.0.0.1", "localhost", "::1"):
+        sess.trust_env = False  # local test/deck server: never route through an env proxy
+    try:
+        r = sess.get(
+            u, timeout=(5.0, timeout), allow_redirects=True,
+            headers={"User-Agent": "KiraAI-JevGame/1.3 deck-import"},
+        )
+    finally:
+        sess.close()
+    if r.status_code != 200:
+        raise ValueError(f"HTTP {r.status_code}")
+    data = r.content
+    if not data:
+        raise ValueError("返回内容为空")
+    if len(data) > 2_000_000:
+        raise ValueError("文件超过 2MB")
+    text = ""
+    for enc in ("utf-8-sig", "utf-8", "gb18030"):
+        try:
+            text = data.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    if not text:
+        text = data.decode("utf-8", errors="ignore")
+    head = text.lstrip()[:2048].lower()
+    if head.startswith("<") or "<html" in head:
+        raise ValueError("返回的是网页而不是 .ydk 文本；请使用 .ydk 原始下载链接")
+    return text
+
+
 async def _resolve_card_names(adapter, zones: dict) -> tuple[dict, str]:
-    """Resolve non-numeric deck entries by exact card name via the bridge's cdb."""
+    """Resolve non-numeric deck entries by exact card name via the bridge's cdb.
+
+    Deduplicates lookups so a 40-card deck with repeats only queries each
+    distinct name once (40x fewer bridge/CDB round-trips).
+    """
     out = {}
+    cache: dict[str, str] = {}
     for zone in ("main", "extra", "side"):
         ids = []
         for item in zones.get(zone, []):
@@ -159,12 +213,19 @@ async def _resolve_card_names(adapter, zones: dict) -> tuple[dict, str]:
             if text.isdigit():
                 ids.append(text)
                 continue
-            res = await asyncio.to_thread(adapter.find_cards, text, True, 3)
-            cards = (res or {}).get("cards") or []
-            exact = [c for c in cards if str(c.get("name", "")).strip() == text]
-            if not exact:
-                return zones, f"未找到卡名：{text}（请用 op=find_cards q=关键词 查卡名/卡密）"
-            ids.append(str(exact[0].get("id")))
+            if not text:
+                continue
+            if text not in cache:
+                res = await asyncio.to_thread(adapter.find_cards, text, True, 3)
+                if isinstance(res, dict) and res.get("error"):
+                    return zones, f"搜索卡名失败：{res.get('error')}"
+                cards = (res or {}).get("cards") or []
+                norm = text.casefold()
+                exact = [c for c in cards if str(c.get("name", "")).strip().casefold() == norm]
+                if not exact:
+                    return zones, f"未找到卡名：{text}（请用 op=find_cards q=关键词 查卡名/卡密）"
+                cache[text] = str(exact[0].get("id"))
+            ids.append(cache[text])
         out[zone] = ids
     return out, ""
 
@@ -191,15 +252,15 @@ async def _bridge_admin(plugin, op: str, sid: str = "") -> str:
     if status["bridge_ok"]:
         return ("真实引擎桥已在运行且健康。下一步：op=decks 看卡组（66 套真实卡组）"
                 "或 find_cards 查卡 → build_deck 自组 → host 建房 / join 进房 → ready → start。")
+    if status["state"] == "installing":
+        return ("正在自动安装桥（下载 .NET/引擎/卡库）…完成后会自动启动并通知你。"
+                "可用 op=bridge_status 查看进度。\n" + "\n".join(status.get("log", [])[-4:]))
     if status["installed"]:
         result = await installer.start_bridge()
         if result.get("healthy"):
             return "桥已启动并通过健康检查。下一步：op=decks → host/join → ready → start。"
         return ("桥已安装但启动健康检查未过：" + str(result.get("message", ""))
                 + "\n可用 op=bridge_status 看日志，或检查 .NET/端口占用。")
-    if status["state"] == "installing":
-        return ("正在自动安装桥（下载 .NET/引擎/卡库）…完成后会自动启动并通知你。"
-                "可用 op=bridge_status 查看进度。\n" + "\n".join(status.get("log", [])[-4:]))
     ok, message = installer.install(auto_start=True, sid=sid)
     if not ok:
         return f"无法开始安装：{message}"
@@ -234,13 +295,23 @@ def _format_cards(res: dict) -> str:
     return "卡牌搜索结果（含卡密，可直接用于 build_deck）：\n" + "\n".join(lines)
 
 
+def _remember_deck(plugin, deck_name: str) -> None:
+    """Persist the chosen deck as the plugin's default (best effort)."""
+    fn = getattr(plugin, "remember_ygo_deck", None)
+    if callable(fn):
+        try:
+            fn(deck_name)
+        except Exception as e:  # noqa: BLE001
+            log.warning("remember ygo deck failed: %s", e)
+
+
 async def lifecycle(plugin, event, op: str, **kw) -> str:
     """Room/deck lifecycle operations (game_ygo tool)."""
     sid = event.sid
     op = (op or "").strip().lower()
     if op in ("install_bridge", "bridge_status"):
         return await _bridge_admin(plugin, op, sid)
-    read_only = op in ("decks", "build_deck", "rooms", "find_cards")
+    read_only = op in ("decks", "show_deck", "build_deck", "rooms", "find_cards")
     eng, adapter, err = await _ready_bridge(plugin, sid, start_loop=not read_only)
     if adapter is None:
         return err
@@ -250,7 +321,7 @@ async def lifecycle(plugin, event, op: str, **kw) -> str:
     if op in ("find_cards", "search_cards"):
         q = str(kw.get("q") or kw.get("query") or kw.get("name") or "").strip()
         if not q:
-            return "请提供关键词 q（中文/英文卡名均可，可部分匹配）。"
+            return "请提供关键词 q（简中卡名或卡密均可，卡名可部分匹配）。"
         exact = bool(kw.get("exact", False))
         limit = int(kw.get("limit", 10) or 10)
         res = await asyncio.to_thread(adapter.find_cards, q, exact, limit)
@@ -262,7 +333,18 @@ async def lifecycle(plugin, event, op: str, **kw) -> str:
         res = await asyncio.to_thread(adapter.list_decks)
         if res.get("error"):
             return _fail("获取卡组列表失败", res, adapter)
-        return format_decks(res) + "\n用 op=set_deck 选卡，或 op=build_deck 上传 .ydk / 按卡密或卡名组卡。"
+        current = str(getattr(adapter, "deck", "") or plugin.ygo_cfg.get("ygo_deck", "") or "")
+        return (format_decks(res, current=current)
+                + "\n用 op=show_deck 查看某套卡组内容，op=set_deck 选卡，或 op=build_deck 组卡/导入 .ydk。")
+
+    if op in ("show_deck", "deck_info"):
+        name = str(kw.get("deck") or kw.get("name") or "").strip()
+        if not name:
+            return "请提供卡组名（deck 参数，如 mydeck.ydk）。可先用 op=decks 查看。"
+        res = await asyncio.to_thread(adapter.get_deck, name)
+        if res.get("error") or not res.get("ok"):
+            return _fail("读取卡组失败", res, adapter)
+        return format_deck_detail(res)
 
     if op == "build_deck":
         name = str(kw.get("name") or kw.get("deck") or "").strip()
@@ -270,7 +352,8 @@ async def lifecycle(plugin, event, op: str, **kw) -> str:
             return "请给卡组命名（name 参数，如 blackwing）。"
         ydk_text = str(kw.get("ydk", "") or "")
         ydk_path = str(kw.get("ydk_path", "") or "").strip()
-        if ydk_path:
+        ydk_url = str(kw.get("ydk_url") or kw.get("url") or "").strip()
+        if ydk_path and not ydk_text:
             try:
                 ydk_text = await asyncio.to_thread(
                     lambda p: Path(p).expanduser().read_text(encoding="utf-8", errors="replace"),
@@ -278,6 +361,11 @@ async def lifecycle(plugin, event, op: str, **kw) -> str:
                 )
             except Exception as e:  # noqa: BLE001
                 return f"读取 .ydk 文件失败：{e}"
+        if ydk_url and not ydk_text:
+            try:
+                ydk_text = await asyncio.to_thread(_fetch_deck_text_from_url, ydk_url)
+            except Exception as e:  # noqa: BLE001
+                return f"下载在线卡组失败：{e}"
         zones = _deck_zones(kw.get("main", ""), kw.get("extra", ""), kw.get("side", ""), ydk_text)
         zones, name_err = await _resolve_card_names(adapter, zones)
         if name_err:
@@ -290,6 +378,8 @@ async def lifecycle(plugin, event, op: str, **kw) -> str:
             return _fail("组卡失败", res, adapter)
         deck_name = str(res.get("name") or name)
         selected = await asyncio.to_thread(adapter.set_deck, deck_name)
+        if selected:
+            _remember_deck(plugin, deck_name)
         note = "" if selected else f"\n（卡组已保存，但设为当前卡组失败：{getattr(adapter, 'last_error', '') or '桥拒绝'}）"
         return (f"卡组已保存：{deck_name}（{deck_summary(zones)}）"
                 + ("，并已设为当前卡组。" if selected else "。")
@@ -368,7 +458,8 @@ async def lifecycle(plugin, event, op: str, **kw) -> str:
         ok = await asyncio.to_thread(adapter.set_deck, deck)
         if not ok:
             return _fail("设置卡组失败", {}, adapter)
-        return f"已选用卡组 {deck}。未开始的房间会在开局时使用它。"
+        _remember_deck(plugin, deck)
+        return f"已选用卡组 {deck}（已保存为默认卡组）。未开始的房间会在开局时使用它。"
 
     if op == "ready":
         ok = await asyncio.to_thread(adapter.ready, True)
@@ -423,7 +514,7 @@ async def lifecycle(plugin, event, op: str, **kw) -> str:
             return _fail("发送聊天失败", res, adapter)
         return f"已向房间发送：{message}"
 
-    return ("未知操作 %s。支持 install_bridge/bridge_status/decks/find_cards/build_deck/rooms/"
+    return ("未知操作 %s。支持 install_bridge/bridge_status/decks/show_deck/find_cards/build_deck/rooms/"
             "host/join/set_deck/ready/start/leave/surrender/chat。" % op)
 
 

@@ -7,7 +7,7 @@
 - **零 VLM**：状态全部来自模拟器内存 / 真实引擎 / 游戏 mod；代码执行动作。
 - 可选：泰拉瑞亚（TerraBlind HTTP）、通用 HTTP 桥；mgba_http 适配器为实验性基础版（推荐 PyBoy）。
 
-> 版本 1.3.0：仓库根目录即插件根（符合 KiraAI v3.5.1 安装器布局）；审计发现的问题已修复并重新验证，详见文末「更新日志」。
+> 版本 1.3.2：仓库根目录即插件根（符合 KiraAI v3.5.1 安装器布局）；真实 233 服兼容、卡组自建/保存/查看/在线导入与全链路复检均已完成，详见文末「更新日志」。
 
 ---
 
@@ -46,7 +46,7 @@ Registered 4 hooks ...
 
 - 默认 `auto_decisions = false`：**不加载/不调用 Jev/laya，零自动下载**；引擎循环只负责缓存状态、阶段/房间事件与按需提醒主 LLM。
 - **游戏王**：主 LLM 用两个合并工具打完整场：
-  - `game_ygo`：`op=install_bridge/bridge_status` 一键装/启/查真实桥；`op=decks` 看卡组；`op=find_cards q=关键词 [exact=true] [limit=N]` 按卡名查卡密与效果；`op=build_deck` 支持 `.ydk` 文本、本机 `.ydk` 路径 `ydk_path`、卡密列表、**卡名列表**（支持 `青眼白龙x3` 写法）；`op=host`（`room` 留空自动命名）/`op=join`（`room` 留空=随机匹配）；`op=ready/start/leave/surrender/chat/rooms/set_deck`。
+  - `game_ygo`：`op=install_bridge/bridge_status` 一键装/启/查真实桥；`op=decks` 看卡组、`op=show_deck` 看卡组内容；`op=find_cards q=关键词或卡密 [exact=true] [limit=N]` 按简中卡名或卡密查卡；`op=build_deck` 支持 `.ydk` 文本、本机 `.ydk` 路径 `ydk_path`、在线 `.ydk` 直链 `ydk_url`、卡密列表、**卡名列表**（支持 `黑魔术师x3` 写法，保存并自动设为当前卡组）；`op=set_deck` 选卡组并持久化；`op=host`（`room` 留空自动命名）/`op=join`（`room` 留空=随机匹配）；`op=ready/start/leave/surrender/chat/rooms`。
   - `game_ygo_duel`：`op=state`（默认带效果摘要，紧凑中文）、`op=act option=编号`（多选用 `option=编号1,编号2`，桥校验数量与合计）、`op=chain options=编号1,编号2`（先校验全部选项，再逐步按语义匹配执行，局面变化立即停下并返回现场）、`op=log`（公开事件 + 聊天，聊天明确标注不可信）。
 - **宝可梦**：主 LLM 用：
   - `game_play(game="pokemon_pyboy", goal="...")`
@@ -100,11 +100,11 @@ Registered 4 hooks ...
 - 安装脚本会按插件配置端口写入启动脚本，运行时也可用 `YGO_BRIDGE_PORT` 环境变量覆盖；插件退出时会停止它拉起的桥进程；已手动启动的健康桥会被识别并复用。
 - 桥自带 `--selftest`（32 项：选项→引擎响应一致、决策泵校验、合计校验、卡组校验）。
 
-### 卡组管理
+### 卡组管理（建/存/看/选/用）
 
-- 配置页「游戏王 · 网络对战 → 导入 / 组卡 .ydk」：粘贴 `.ydk` 文本或填本机 `.ydk` 路径 → 上传并设为默认卡组；「查看卡组列表」查看桥内 66 套卡组与导入结果。
-- 主 LLM：`game_ygo op=find_cards q=黑魔导` 查卡名/卡密/效果 → `op=build_deck name=mydeck main="青眼白龙x3,黑魔术师x3,..."` 或给 `ydk` / `ydk_path`。本地校验主 40-60、额外/副 ≤15、同名 ≤3；禁限表由真实引擎最终校验。
-- `op=decks` 列出现有卡组，`op=set_deck deck=xxx.ydk` 选卡组；`host/join` 可带 `deck`。
+- 配置页「游戏王 · 网络对战 → 导入 / 组卡」：粘贴完整 `.ydk` 文本，或直接粘贴卡密/卡名列表（支持 `黑魔术师x3, 魔术师之杖x3, …`；额外/副卡组用 `#extra` / `!side`），或填本机 `.ydk` 路径，或填在线 `.ydk` 直链（http/https，raw 文本）→ 下载/校验、保存并设为当前默认卡组；「查看卡组列表」查看桥内 66 套预设与自己的卡组。
+- 主 LLM：`game_ygo op=find_cards q=黑魔导` 或 `q=46986414` 查卡名/卡密/效果 → `op=build_deck name=mydeck main="黑魔术师x3,魔术师之杖x3,..."` 或给 `ydk` / `ydk_path` / `ydk_url`。本地校验主 40-60、额外/副 ≤15、同名 ≤3；禁限表由真实引擎最终校验。保存的新卡组会持久化在桥的 `Decks/` 目录并自动设为当前卡组（默认卡组写入插件配置）。
+- `op=decks` 列出现有卡组（**自己的卡组与当前卡组优先显示**，不会因 60+ 预设被截断），`op=show_deck deck=xxx.ydk` 查看该卡组的卡名/数量/卡密，`op=set_deck deck=xxx.ydk` 选卡组并持久化为默认；`host/join` 可带 `deck`。换卡组/退房/停引擎都会正确关闭桥侧房间，不会让内置 AI 接管。
 
 ### 对局工具
 
@@ -155,24 +155,33 @@ guides/                    # 小白指南
 ## 测试
 
 ```bash
-python3 smoke_test.py                     # 引擎/门控/通知/缓存/升级等 75 项
+python3 smoke_test.py                     # 引擎/门控/通知/缓存/升级等 77 项
 python3 tests/ygo_ops_test.py             # 选项寻址/状态格式/组卡校验 40 项
 python3 tests/ygo_network_test.py         # 无 Jev 联机全链路（mock 桥，双客户端）63 项
-python3 tests/ygo_auto_test.py            # 自动模式回归（真桥 mock）13 项
+python3 tests/ygo_auto_test.py            # 自动模式回归（真桥 mock）14 项
 python3 tests/ygo_multi_test.py           # 自动模式多选/合计组合 5 项
 python3 tests/ygo_pokemon_test.py         # YGO 状态/问题构建 29 项
 python3 tests/pokemon_adapter_test.py     # Gen1 RAM 映射 + 真实 PyBoy 2.x 31 项
 python3 tests/consistency_check.py        # 前后端 schema/HTML/main 一致性 188 项
+python3 tests/webui_contract_test.py      # WebUI 路由/DOM/JS 语法/安全转义 28 项
+python3 tests/deck_api_test.py            # 组卡保存/查看/选卡/在线导入/API 契约 43 项
 KIRAAI_ROOT=/path/to/KiraAI python3 tests/kira_real_load_test.py  # 真实 KiraAI v3.5.1 加载 21 项
 python3 tests/ygo_installer_test.py       # 桥安装器 11 项（需已安装桥目录，可用 YGO_TEST_BRIDGE_DIR）
 python3 tests/ygo_readiness_test.py       # 开箱链路/房间事件/轮询/注入 17 项
 sh scripts/install_ygo_bridge.sh          # 从零一键安装真实桥并自测
 ```
 
-> 沙箱内 dotnet 需要设置 `DOTNET_GCHeapHardLimit=0x18000000`（普通 Windows/Linux 不需要）。
+> .NET 8 默认 GC 在内存受限的 Android/PRoot 上可能启动失败；安装脚本与插件启动器现已自动默认设置 `DOTNET_GCHeapHardLimit=0x20000000`（构建为 0x40000000），普通 Windows/Linux 同样适用。
 > 真实公共服 PvP 受网络/协议版本影响，需在用户网络环境实测；桥本体编译、selftest 32/32、HTTP 契约已在 Linux ARM64 实测。
 
 ## 更新日志
+
+### v1.3.2（真实 233 服兼容 + 卡组管理与全量复检）
+
+- **真实 233 公共服兼容**：桥适配 legacy YGOPro 协议（自动协商 0x1362、20 字节 JoinGame、旧版查询块/计数/聊天/连锁/选卡/MSG_START、RPS 枚举、DECKERROR 中文提示）；默认卡组换为 233 可用的 Dark Magician 卡组；修复 Behavior 绑定、房间握手/ready/start 竞态、stop 未退房导致内置 AI 接管。
+- **真实玩家式卡组管理**：`build_deck` 支持 `.ydk` 文本/本机路径/**在线 `.ydk` 直链 `ydk_url`**/卡密/卡名 `xN`；`show_deck` 查看卡名/张数/卡密；`decks` 自己的卡组与当前卡组优先显示（不再被 60+ 预设截断）；建卡/选卡自动保存并持久化为默认卡组；WebUI 导入支持文本/卡名列表/本机路径/在线 URL，失败会明确报错。
+- **稳定性/热更新**：修复配置热切换后运行中引擎仍用旧 backend；Laya `hf_mirror` 热更新/清空；WebUI HTML 转义与手机宽度布局；.NET 桥启动/构建默认 `DOTNET_GCHeapHardLimit`（受限 Android/PRoot 可用）；桥 `SetDeck` 校验顺序与路径穿越防护；Windows 停止桥时结束进程树。
+- **验证**：全量回归 567 项通过；真实 233 服桥级 24/24、插件级 25/25、自建卡组保存并在 233 建房/开局通过；WebUI 真浏览器 32 项（桌面+手机）通过；桥从零安装 + `--selftest` 32/32；在线 `.ydk` URL 实测导入成功。
 
 ### v1.3.0（全量审计修复版）
 

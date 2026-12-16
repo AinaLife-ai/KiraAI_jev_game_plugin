@@ -484,32 +484,40 @@ namespace WindBot.Game.Kira
             string deckPath;
             var error = ResolveDeck(deck, out deckPath);
             if (error != null) return error;
-            DeckName = deck;
-            if (Client == null || Behavior == null)
-                return Ok(new Dictionary<string, object> { ["deck"] = deck, ["note"] = "将在进房时使用" });
-            if (_duelActive)
+            if (Client != null && Behavior != null && _duelActive)
                 return Err("对局进行中不能更换卡组");
-            var loaded = Deck.Load(deckPath);
-            if (loaded == null)
-                return Err("卡组文件读取失败: " + deck);
-            Behavior.BridgeUpdateDeck(loaded);
-            Log("已更换卡组并重发 deck: " + deck);
-            return Ok(new Dictionary<string, object> { ["deck"] = deck });
+            if (Client != null && Behavior != null)
+            {
+                var loaded = Deck.Load(deckPath);
+                if (loaded == null)
+                    return Err("卡组文件读取失败: " + deck);
+                DeckName = deck;
+                Behavior.BridgeUpdateDeck(loaded);
+                Log("已更换卡组并重发 deck: " + deck);
+                return Ok(new Dictionary<string, object> { ["deck"] = deck });
+            }
+            DeckName = deck;
+            return Ok(new Dictionary<string, object> { ["deck"] = deck, ["note"] = "将在进房时使用" });
         }
 
         private Dictionary<string, object> ResolveDeck(string deck, out string deckPath)
         {
+            return ResolveDeckPath(deck, out deckPath);
+        }
+
+        private static Dictionary<string, object> ResolveDeckPath(string deck, out string deckPath)
+        {
             deckPath = null;
             if (string.IsNullOrWhiteSpace(deck))
             {
-                string fallback = Path.Combine(Program.AssetPath, "Decks", "AI_BlueEyes.ydk");
+                string fallback = Path.Combine(Program.AssetPath ?? "", "Decks", "AI_BlueEyes.ydk");
                 if (File.Exists(fallback)) deckPath = fallback;
                 return null;
             }
-            string name = deck.EndsWith(".ydk", StringComparison.OrdinalIgnoreCase)
-                ? deck.Substring(0, deck.Length - 4) : deck;
-            string candidate = Path.IsPathRooted(name) ? name + ".ydk"
-                : Path.Combine(Program.AssetPath, "Decks", name + ".ydk");
+            string name = Path.GetFileName(deck.Trim());
+            if (name.EndsWith(".ydk", StringComparison.OrdinalIgnoreCase))
+                name = name.Substring(0, name.Length - 4);
+            string candidate = Path.Combine(Program.AssetPath ?? "", "Decks", name + ".ydk");
             if (!File.Exists(candidate))
                 return Err($"卡组不存在：{deck}（先 build_deck 或 decks 查看）");
             deckPath = candidate;
@@ -670,7 +678,15 @@ namespace WindBot.Game.Kira
                 using var conn = new SqliteConnection("Data Source=" + cdb);
                 conn.Open();
                 using var cmd = conn.CreateCommand();
-                if (exact)
+                bool byId = long.TryParse(q, out long numericId);
+                if (byId)
+                {
+                    cmd.CommandText =
+                        "SELECT d.id, t.name, t.desc, d.type, d.atk, d.def, d.level, d.race, d.attribute " +
+                        "FROM datas d JOIN texts t ON d.id = t.id WHERE d.id = $q ORDER BY d.id LIMIT $lim";
+                    cmd.Parameters.AddWithValue("$q", numericId);
+                }
+                else if (exact)
                 {
                     cmd.CommandText =
                         "SELECT d.id, t.name, t.desc, d.type, d.atk, d.def, d.level, d.race, d.attribute " +
@@ -712,6 +728,66 @@ namespace WindBot.Game.Kira
             catch (Exception ex)
             {
                 return Err("搜索卡牌失败: " + ex.Message);
+            }
+        }
+
+        private static List<Dictionary<string, object>> GroupDeckCards(List<string> ids)
+        {
+            var order = new List<string>();
+            var counts = new Dictionary<string, int>();
+            foreach (string raw in ids)
+            {
+                string id = raw.Trim();
+                if (id.Length == 0) continue;
+                if (!counts.ContainsKey(id))
+                {
+                    counts[id] = 0;
+                    order.Add(id);
+                }
+                counts[id]++;
+            }
+            var result = new List<Dictionary<string, object>>();
+            foreach (string id in order)
+            {
+                string display = id;
+                if (long.TryParse(id, out long numericId))
+                {
+                    var named = NamedCard.Get(numericId);
+                    if (named != null && !string.IsNullOrEmpty(named.Name)) display = named.Name;
+                }
+                result.Add(new Dictionary<string, object>
+                {
+                    ["id"] = id, ["name"] = display, ["count"] = counts[id],
+                });
+            }
+            return result;
+        }
+
+        public static Dictionary<string, object> GetDeck(string deck)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(deck)) return Err("缺少卡组名");
+                string deckPath;
+                var error = ResolveDeckPath(deck, out deckPath);
+                if (error != null) return error;
+                if (string.IsNullOrEmpty(deckPath) || !File.Exists(deckPath))
+                    return Err("卡组不存在：" + deck);
+                var zones = ReadYdk(File.ReadAllLines(deckPath));
+                return Ok(new Dictionary<string, object>
+                {
+                    ["name"] = Path.GetFileName(deckPath),
+                    ["main"] = GroupDeckCards(zones["main"]),
+                    ["extra"] = GroupDeckCards(zones["extra"]),
+                    ["side"] = GroupDeckCards(zones["side"]),
+                    ["main_count"] = zones["main"].Count,
+                    ["extra_count"] = zones["extra"].Count,
+                    ["side_count"] = zones["side"].Count,
+                });
+            }
+            catch (Exception ex)
+            {
+                return Err("读取卡组失败: " + ex.Message);
             }
         }
 

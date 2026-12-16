@@ -82,6 +82,7 @@ sh scripts/install_ygo_bridge.sh
 |---|---|---|
 | `GET /health` | – | `{"ok": true}` |
 | `GET /decks` | – | `{"decks": [{"name": "a.ydk", "main": 40, "extra": 0, "side": 0}]}` |
+| `GET /deck?name=a.ydk` | – | `{"ok": true, "name", "main": [{"id","name","count"}], "extra": [...], "side": [...]}` |
 | `POST /build_deck` | `{"name": "a.ydk", "main": [卡密…], "extra": [], "side": []}` 或 `{"name":…, "ydk": "完整文本"}` | `{"ok": true, "name": "a.ydk"}` |
 | `GET /rooms` | – | `{"rooms": [{"name", "players": [...], "duel_active": false}]}`（可选） |
 | `POST /host` | `{"room", "deck", "mode": "network", "server": "host:port", "password"?}` | `{"ok": true, "room", "session"?, "players": [...]}` |
@@ -154,13 +155,18 @@ sh scripts/install_ygo_bridge.sh
 
 ## 4. 主 LLM 工具（默认模式，无需 Jev）
 
-**查卡/组卡/导入卡组**：
+**查卡/组卡/导入/保存卡组**：
 ```
-game_ygo op=find_cards q=青眼白龙 exact=true      # 查卡密与效果（中英文/部分匹配）
-game_ygo op=build_deck name=mydeck main="青眼白龙x3,黑魔术师x3,..."  # 支持卡名/xN、卡密、.ydk 文本
+game_ygo op=find_cards q=青眼白龙 exact=true      # 查卡密与效果（简中卡名，可部分匹配；也支持 q=卡密）
+game_ygo op=find_cards q=46986414                 # 按卡密直接查卡
+game_ygo op=build_deck name=mydeck main="青眼白龙x3,黑魔术师x3,..."  # 支持卡名/xN、卡密；保存并设为当前卡组
 game_ygo op=build_deck name=mydeck ydk_path=/path/to/deck.ydk      # 导入本机 .ydk
+game_ygo op=build_deck name=mydeck ydk_url=https://example.com/deck.ydk  # 从在线 .ydk 直链下载导入
+game_ygo op=show_deck deck=mydeck.ydk             # 查看卡组内容（卡名/张数/卡密）
+game_ygo op=decks                                 # 卡组列表（自己的卡组与当前卡组优先）
+game_ygo op=set_deck deck=mydeck.ydk              # 选用并持久化为默认卡组
 ```
-配置页「游戏王 · 网络对战 → 导入 / 组卡 .ydk」也可直接粘贴 `.ydk` 或填本机路径上传，并查看桥内 66 套卡组。
+配置页「游戏王 · 网络对战 → 导入 / 组卡」可直接粘贴 `.ydk` 文本、卡密/卡名列表（`名称xN`）、在线 `.ydk` 直链或填本机路径上传；导入后会保存到桥的 `Decks/`、设为当前默认卡组并写入插件配置，重启后仍保持。
 **默认服务器** `s1.ygo233.com:233`（配置页可改；`host` 的 `room` 留空自动命名，也可写 `M#房名`/`T#房名` 等 233 房间代码；`join` 的 `room` 留空=随机匹配）。
 
 
@@ -169,7 +175,7 @@ game_ygo op=build_deck name=mydeck ydk_path=/path/to/deck.ydk      # 导入本�
 
 | 工具 | 用途 | 关键参数 |
 |---|---|---|
-| `game_ygo` | 卡组与房间生命周期 | `op`: `decks` / `build_deck` / `rooms` / `host` / `join` / `set_deck` / `ready` / `start` / `leave` / `surrender` / `chat`；`room` `deck` `name` `server` `password` `mode` `main` `extra` `side` `ydk` `message` |
+| `game_ygo` | 卡组与房间生命周期 | `op`: `decks` / `show_deck` / `find_cards` / `build_deck` / `rooms` / `host` / `join` / `set_deck` / `ready` / `start` / `leave` / `surrender` / `chat`；`room` `deck` `name` `server` `password` `mode` `main` `extra` `side` `ydk` `ydk_path` `ydk_url` `q` `limit` `message` |
 | `game_ygo_duel` | 对局信息与操作 | `op`: `state`（默认实时，紧凑）/ `act`（`option`=编号）/ `chain`（`options`=编号序列）/ `log`；`full`（全部选项+效果）、`refresh`（false 用缓存） |
 
 典型对话流程（用户："开一局游戏王，我要和你打"）：

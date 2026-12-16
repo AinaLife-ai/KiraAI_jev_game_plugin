@@ -8,6 +8,7 @@ Bridge REST contract (see guides/YGO指南.md for the full spec):
 
     GET  /health                 -> {"ok": true}
     GET  /decks                  -> {"decks": [{"name", "main", "extra", "side"}]}
+    GET  /deck?name=xxx          -> {"name", "main": [...], "extra": [...], "side": [...]}
     POST /build_deck             -> {"ok": true, "name": ...}
     GET  /rooms                  -> {"rooms": [...]}                (optional)
     POST /host                   -> {"ok": true, "room": ..., "session": ...}
@@ -164,7 +165,24 @@ class YgoEngineAdapter:
         return self._connected
 
     def stop(self) -> None:
+        """Stop the adapter and leave any room this seat is in.
+
+        Leaving matters for manual play: if we only stop polling, the bridge
+        keeps waiting on a pending decision and eventually hands control to
+        its built-in AI. Closing the room stops that immediately.
+        """
+        if self._room or self._session:
+            try:
+                self.leave()
+            except Exception:  # noqa: BLE001
+                pass
         self._connected = False
+        try:
+            if self._http is not None:
+                self._http.close()
+        except Exception:  # noqa: BLE001
+            pass
+        self._http = None
 
     def health(self) -> bool:
         if self._connected:
@@ -251,6 +269,11 @@ class YgoEngineAdapter:
 
     def list_decks(self) -> dict:
         return self._get("/decks", timeout=self.timeout)
+
+    def get_deck(self, name: str) -> dict:
+        """Read a saved deck's grouped cards (for inspecting/editing it)."""
+        return self._get("/deck", params={"name": str(name or "")},
+                         timeout=max(self.timeout, 5.0))
 
     def build_deck(self, name: str, zones: Optional[dict] = None, ydk: str = "") -> dict:
         payload: dict[str, Any] = {"name": name}
@@ -342,11 +365,12 @@ class YgoEngineAdapter:
         return res
 
     def leave(self) -> dict:
-        res = self._post("/leave", {})
+        res = self._post("/leave", {}, timeout=min(self.timeout, 3.0))
         if res.get("ok"):
             self._room = ""
             self._session = ""
             self._is_host = False
+            self._opponent = ""
             self.duel_active = False
             self.cached_snapshot = {}
         return res

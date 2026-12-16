@@ -362,6 +362,21 @@ def test_laya_backend():
     latest = backend.ask_latest()
     check("laya async drain", latest is not None, str(backend._pending))
     check("laya choice answer", latest and latest.get("answers", {}).get("c", {}).get("choice") == "a")
+    old_ep = os.environ.get("HF_ENDPOINT")
+    try:
+        backend.set_model(model_id="fake-model", subfolder="multilingual",
+                          hf_mirror="https://mirror.example")
+        check("laya mirror hot applied",
+              backend.hf_mirror == "https://mirror.example"
+              and os.environ.get("HF_ENDPOINT") == "https://mirror.example")
+        backend.set_model(model_id="fake-model", subfolder="multilingual", hf_mirror="")
+        check("laya mirror hot cleared",
+              backend.hf_mirror == "" and "HF_ENDPOINT" not in os.environ)
+    finally:
+        if old_ep is None:
+            os.environ.pop("HF_ENDPOINT", None)
+        else:
+            os.environ["HF_ENDPOINT"] = old_ep
 
 
 def test_engine_with_local_backend():

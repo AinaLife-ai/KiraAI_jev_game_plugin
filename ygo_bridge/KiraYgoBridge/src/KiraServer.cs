@@ -168,6 +168,8 @@ namespace KiraYgoBridge
                         return new Dictionary<string, object> { ["ok"] = true, ["bridge"] = "KiraYgoBridge", ["windbot"] = "ProjectIgnis/windbot" };
                     case "/decks":
                         return KiraSession.ListDecks();
+                    case "/deck":
+                        return KiraSession.GetDeck(ctx.Request.QueryString["name"] ?? "");
                     case "/cards":
                         {
                             string q = ctx.Request.QueryString["q"] ?? "";

@@ -92,6 +92,13 @@ class YgoBridgeInstaller:
                 return False, "正在安装中，请稍候"
             if not self._script.exists():
                 return False, f"安装脚本缺失：{self._script}"
+            # Updating a running bridge: stop the child first so the build can
+            # replace its binaries (Windows locks running executables).
+            if self._bridge_proc is not None and self._bridge_proc.poll() is None:
+                try:
+                    self.stop_bridge()
+                except Exception as e:  # noqa: BLE001
+                    log.warning("stop bridge before install failed: %s", e)
             self.state = "installing"
             self.error = ""
             self.logs.clear()
@@ -111,6 +118,10 @@ class YgoBridgeInstaller:
             cmd = self._command(self._script, str(self.dir))
             env = dict(os.environ)
             env["YGO_BRIDGE_PORT"] = str(self._port())
+            # .NET 8's default GC can fail to initialize on memory-constrained
+            # Android/PRoot devices (E_OUTOFMEMORY at startup); a 1 GB build
+            # cap and 512 MB runtime cap are plenty for this small bridge.
+            env.setdefault("DOTNET_GCHeapHardLimit", "0x40000000")
             proc = subprocess.Popen(
                 cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, encoding="utf-8", errors="replace",
@@ -161,6 +172,7 @@ class YgoBridgeInstaller:
             self.dir.mkdir(parents=True, exist_ok=True)
             env = dict(os.environ)
             env["YGO_BRIDGE_PORT"] = str(self._port())
+            env.setdefault("DOTNET_GCHeapHardLimit", "0x20000000")
             with logfile.open("a", encoding="utf-8") as out:
                 self._bridge_proc = subprocess.Popen(
                     self._command(self._run_script_path()),
@@ -207,7 +219,14 @@ class YgoBridgeInstaller:
         if proc is None:
             return {"ok": True, "message": "桥未在运行（若是手动启动的进程，请自行关闭）"}
         try:
-            proc.terminate()
+            if os.name == "nt":
+                # PowerShell launcher spawns dotnet as a child; terminate the
+                # whole tree so the bridge does not keep running in the background.
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               timeout=10, check=False)
+            else:
+                proc.terminate()
             try:
                 proc.wait(timeout=8)
             except subprocess.TimeoutExpired:

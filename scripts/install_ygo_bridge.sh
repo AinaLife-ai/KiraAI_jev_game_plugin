@@ -79,6 +79,7 @@ cp -f "$ROOT/ygo_bridge/LICENSE" "$ROOT/ygo_bridge/COPYING" "$ROOT/ygo_bridge/NO
 cat > "$DIR/run_bridge.sh" <<EOF
 #!/bin/sh
 export PATH="$DIR/.dotnet:\$PATH"
+export DOTNET_GCHeapHardLimit="\${DOTNET_GCHeapHardLimit:-0x20000000}"
 PORT="\${YGO_BRIDGE_PORT:-$PORT}"
 exec dotnet "$OUT/KiraYgoBridge.dll" --port "\$PORT" --asset "$OUT" --cdb "$OUT/cards.cdb" "\$@"
 EOF
@@ -86,6 +87,7 @@ chmod +x "$DIR/run_bridge.sh"
 cat > "$DIR/selftest.sh" <<EOF
 #!/bin/sh
 export PATH="$DIR/.dotnet:\$PATH"
+export DOTNET_GCHeapHardLimit="\${DOTNET_GCHeapHardLimit:-0x20000000}"
 exec dotnet "$OUT/KiraYgoBridge.dll" --selftest --asset "$OUT" --cdb "$OUT/cards.cdb"
 EOF
 chmod +x "$DIR/selftest.sh"
