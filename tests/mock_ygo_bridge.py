@@ -477,6 +477,7 @@ class Room:
             "phase": self.phase,
             "is_my_turn": self.current == idx and self.pending_response is None,
             "is_duel_active": self.duel_active,
+            "has_duel": bool(self.started or self.duel_active or self.turn > 0),
             "opponent": opp.name if opp else "",
             "opponent_hand_count": len(opp.hand) if opp else 0,
             "hand": [dict(CARDS.get(c, {}), name=c) for c in seat.hand],

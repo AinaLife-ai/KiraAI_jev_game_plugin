@@ -387,7 +387,7 @@ def format_duel_state(
     if has_duel is None:
         has_duel = bool(g.get("is_duel_active") or "turn" in g or "my_lp" in g)
     stage_name = stage or (snapshot or {}).get("stage", "?") or "?"
-    if not has_duel or "my_lp" not in g:
+    if not has_duel or "my_lp" not in g or (g.get("is_duel_active") is False and not g.get("winner") and not g.get("turn")):
         if g.get("opponent"):
             lines.append(f"对手: {g['opponent']}")
         decision = g.get("decision")

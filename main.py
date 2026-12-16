@@ -647,7 +647,9 @@ class KiraGameAgentPlugin(BasePlugin):
                         f"当前 {payload.get('options', '?')} 个合法选项。{summary}\n"
                         "用 game_ygo_duel op=state 看完整合法选项（可加 screenshot=true 顺便截图给用户），"
                         "op=act option=编号 执行，op=chain options=编号1,编号2 可连打。")
-            return (f"🎮 {game or '游戏'} 需要你的操作。{summary}\n"
+            label = "宝可梦 绿宝石" if game == "mgba_http" else (
+                "宝可梦" if game == "pokemon_pyboy" else (game or "游戏"))
+            return (f"🎮 {label} 需要你的操作。{summary}\n"
                     "用 game_inspect(scope=state) 查看完整状态（可加 screenshot=true 顺便截图给用户），"
                     "game_direct(kind=command, action=...) 执行动作，或 game_chain 连招。")
         if kind == "action":
