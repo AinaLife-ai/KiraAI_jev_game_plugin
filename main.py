@@ -1338,6 +1338,10 @@ class KiraGameAgentPlugin(BasePlugin):
         eng = self._default_engine(event.sid, game)
         if eng is None:
             return "本会话没有运行中的游戏。"
+        try:
+            n = max(1, min(50, int(n or 5)))
+        except (TypeError, ValueError):
+            n = 5
         decs = eng.recent_decisions[-n:]
         if not decs:
             return "暂无决策记录。"

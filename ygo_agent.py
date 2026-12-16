@@ -702,7 +702,10 @@ async def duel(plugin, event, op: str, **kw) -> str:
                 raw_options = [str(single)]
         executed: list[str] = []
         snap = await asyncio.to_thread(adapter.get_state)
-        game = (snap or {}).get("game") or {}
+        game = (snap or {}).get("game") if isinstance(snap, dict) else None
+        if not isinstance(game, dict) or not game:
+            return ("还没有对局状态。先用 game_ygo 完成：decks→host/join→ready→start。\n"
+                    + (f"桥状态：{getattr(adapter, 'last_error', '')}" if getattr(adapter, "last_error", "") else ""))
         # Multi-card decisions (tributes / materials / sums): one act submits
         # the whole index list; the bridge validates count AND sum.
         if game.get("multi_select"):

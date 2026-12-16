@@ -201,13 +201,16 @@ def test_fingerprints():
     for i, bad in enumerate((None, {}, {"battle": "oops"}, {"player": "x", "world": 3},
                              {"battle": {"active": True, "player": "x", "enemy": 5}},
                              {"player": {"party": "notalist", "party_count": None}},
-                             {"menu": "str"}, {"game": {"options": ["x", 1, None]}})):
+                             {"menu": "str"}, {"game": {"options": ["x", 1, None]}},
+                             {"game": "oops"})):
         ok = True
         try:
             eng._input_fingerprint(bad)
             eng.note_seen(bad)
+            eng._maybe_request_input(bad)
             ygo._input_fingerprint(bad)
             ygo.note_seen(bad)
+            ygo._maybe_request_input(bad)
         except Exception as e:  # noqa: BLE001
             ok = False
             print("    malformed:", i, repr(bad), e)

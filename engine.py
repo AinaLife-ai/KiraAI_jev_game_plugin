@@ -441,7 +441,7 @@ class DecisionEngine:
         if not isinstance(snapshot, dict):
             return ""
         if self.game == "ygo_engine":
-            g = snapshot.get("game") or {}
+            g = snapshot.get("game") if isinstance(snapshot.get("game"), dict) else {}
             opts = options_map(g)
 
             def _fp_val(v: Any) -> str:
@@ -546,7 +546,7 @@ class DecisionEngine:
         """
         now = time.monotonic()
         if self.game == "ygo_engine":
-            g = (snapshot.get("game") or {}) if isinstance(snapshot, dict) else {}
+            g = (snapshot.get("game") if isinstance(snapshot, dict) and isinstance(snapshot.get("game"), dict) else {})
             opts = options_map(g)
             # Note: RPS / first-hand decisions happen *before* the duel is
             # active (is_duel_active is False while stage == readying), so

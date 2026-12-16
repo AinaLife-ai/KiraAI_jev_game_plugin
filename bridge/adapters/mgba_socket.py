@@ -426,6 +426,18 @@ class MgbaSocketAdapter:
                 return True
             if self._proc.poll() is not None:
                 break
+        # Never leave a spawned-but-unresponsive helper behind (it would hold
+        # the port and block the next launch attempt).
+        proc, self._proc = self._proc, None
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=3)
+            except Exception:  # noqa: BLE001
+                try:
+                    proc.kill()
+                except Exception:  # noqa: BLE001
+                    pass
         tail = ""
         try:
             tail = (self.data_dir / "logs" / "mgba_bridge.log").read_text(
