@@ -16,6 +16,7 @@ Requires the installed bridge from install_ygo_bridge.sh for the first part
 (/tmp/kira_install_test by default); that part skips if absent.
 """
 from __future__ import annotations
+import _bootstrap  # noqa: E402,F401
 
 import asyncio
 import os
@@ -33,8 +34,8 @@ kira_stubs.install()
 import mock_ygo_bridge as mock  # noqa: E402
 import requests  # noqa: E402
 
-from plugin.main import KiraGameAgentPlugin  # noqa: E402
-from plugin.tools import build_tools_for  # noqa: E402
+from jev_game_plugin.main import KiraGameAgentPlugin  # noqa: E402
+from jev_game_plugin.tools import build_tools_for  # noqa: E402
 
 PASS = 0
 FAIL = 0

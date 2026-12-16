@@ -17,6 +17,7 @@ Framework-level loading is covered separately by tests/kira_real_load_test.py
 tests/ygo_network_test.py.
 """
 from __future__ import annotations
+import _bootstrap  # noqa: E402,F401
 
 import asyncio
 import os
@@ -30,10 +31,10 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mock_ygo_bridge as mock  # noqa: E402
-from plugin.bridge.adapters.ygo_engine import YgoEngineAdapter  # noqa: E402
-from plugin.engine import DecisionEngine  # noqa: E402
-from plugin.jev.gate import DecisionGate  # noqa: E402
-from plugin.ygo_ops import options_map  # noqa: E402
+from jev_game_plugin.bridge.adapters.ygo_engine import YgoEngineAdapter  # noqa: E402
+from jev_game_plugin.engine import DecisionEngine  # noqa: E402
+from jev_game_plugin.jev.gate import DecisionGate  # noqa: E402
+from jev_game_plugin.ygo_ops import options_map  # noqa: E402
 
 
 def start_bridge():
@@ -47,7 +48,7 @@ async def mode_auto(port: int) -> None:
     """Jev/laya style automatic play (opt-in)."""
     from http.server import HTTPServer
     from mock_jev_server import MockJevHandler
-    from plugin.jev.client import JevClient
+    from jev_game_plugin.jev.client import JevClient
 
     jev_srv = HTTPServer(("127.0.0.1", 0), MockJevHandler)
     threading.Thread(target=jev_srv.serve_forever, daemon=True).start()
@@ -115,8 +116,8 @@ async def mode_llm_network(port: int) -> None:
     import kira_stubs
     kira_stubs.install()
     import requests
-    from plugin.main import KiraGameAgentPlugin
-    from plugin.tools import build_tools_for
+    from jev_game_plugin.main import KiraGameAgentPlugin
+    from jev_game_plugin.tools import build_tools_for
 
     class Ctx:
         config = {}

@@ -4,7 +4,7 @@
 
 - **不需要 Jev / laya**：主 LLM 自己就能通过两个工具打完整场（默认模式）。
 - **网络对战是一等场景**：`network` 模式下建房/进房，对手是真实玩家（EDOPro / YGOPro / Neos 等客户端）。
-- **可选自动模式**：配置页打开 `自动决策（ygo_auto）` 后，由 Jev/laya 自动操作；没有可用后端时自动回退为主 LLM 手动，绝不会乱按键。
+- **可选自动模式**：默认关（主 LLM 手动）。需要时在「决策引擎」勾选「允许 Jev/laya 自动决策」；无可用后端时自动回退主 LLM 手动，绝不会乱按键。
 
 ---
 
@@ -23,7 +23,7 @@ KiraYgoBridge（ProjectIgnis/windbot 真实引擎，默认 127.0.0.1:5274）
 真实对局：公共服务器、EDOPro、YGOPro、Neos 房间里的真实玩家
 ```
 
-**现在仓库里已经带了真实引擎桥 `KiraYgoBridge`**（`plugin/ygo_bridge/`，基于 ProjectIgnis/windbot，含最新卡与大师规则，AGPL-3.0），并且可以**一键自动安装**。你不需要自己写桥。
+**现在仓库里已经带了真实引擎桥 `KiraYgoBridge`**（`ygo_bridge/`，基于 ProjectIgnis/windbot，含最新卡与大师规则，AGPL-3.0），并且可以**一键自动安装**。你不需要自己写桥。
 
 三种桥的定位：
 
@@ -58,14 +58,14 @@ powershell -File "$env:USERPROFILE\KiraYgoBridge\run_bridge.ps1"
 ### Linux / macOS
 
 ```sh
-sh plugin/scripts/install_ygo_bridge.sh
+sh scripts/install_ygo_bridge.sh
 ~/KiraYgoBridge/run_bridge.sh
 ```
 
 ### 启动后
 
 - 桥默认监听 `127.0.0.1:5274`，插件配置页「YGO 桥地址/端口」保持默认即可。
-- 离线自测：`selftest`（Windows `selftest.ps1` / Linux `selftest.sh`），应输出 27 项全过。
+- 离线自测：`selftest`（Windows `selftest.ps1` / Linux `selftest.sh`），应输出 32 项全过。
 - 想打公共服：继续看第 4、7 节；想先本机体验简化规则，可改用 `tests/mock_ygo_bridge.py`（仅测试用）。
 
 ### 自研桥（可选）
@@ -84,7 +84,7 @@ sh plugin/scripts/install_ygo_bridge.sh
 | `GET /decks` | – | `{"decks": [{"name": "a.ydk", "main": 40, "extra": 0, "side": 0}]}` |
 | `POST /build_deck` | `{"name": "a.ydk", "main": [卡密…], "extra": [], "side": []}` 或 `{"name":…, "ydk": "完整文本"}` | `{"ok": true, "name": "a.ydk"}` |
 | `GET /rooms` | – | `{"rooms": [{"name", "players": [...], "duel_active": false}]}`（可选） |
-| `POST /host` | `{"room", "deck", "mode": "network"/"single", "server": "host:port", "password"?}` | `{"ok": true, "room", "session"?, "players": [...]}` |
+| `POST /host` | `{"room", "deck", "mode": "network", "server": "host:port", "password"?}` | `{"ok": true, "room", "session"?, "players": [...]}` |
 | `POST /join` | 同 `/host` | `{"ok": true, "room", "opponent", "session"?}` |
 | `POST /set_deck` | `{"deck": "a.ydk"}` | `{"ok": true}` |
 | `POST /ready` | `{"ready": true}` | `{"ok": true, "all_ready": true}` |
@@ -102,7 +102,7 @@ sh plugin/scripts/install_ygo_bridge.sh
 {
   "stage": "joining | confirming_opponent | readying | dueling | ended | idle",
   "room":  {"name": "arena", "players": ["我方", "对手"], "is_host": true,
-            "ready": {"我方": true, "对手": false}, "server": "127.0.0.1:7911"},
+            "ready": {"我方": true, "对手": false}, "server": "s1.ygo233.com:233"},
   "game": {
     "my_lp": 8000, "op_lp": 8000, "turn": 1, "phase": "main1",
     "is_my_turn": true, "is_duel_active": true, "winner": "",
@@ -154,6 +154,17 @@ sh plugin/scripts/install_ygo_bridge.sh
 
 ## 4. 主 LLM 工具（默认模式，无需 Jev）
 
+**查卡/组卡/导入卡组**：
+```
+game_ygo op=find_cards q=青眼白龙 exact=true      # 查卡密与效果（中英文/部分匹配）
+game_ygo op=build_deck name=mydeck main="青眼白龙x3,黑魔术师x3,..."  # 支持卡名/xN、卡密、.ydk 文本
+game_ygo op=build_deck name=mydeck ydk_path=/path/to/deck.ydk      # 导入本机 .ydk
+```
+配置页「游戏王 · 网络对战 → 导入 / 组卡 .ydk」也可直接粘贴 `.ydk` 或填本机路径上传，并查看桥内 66 套卡组。
+**默认服务器** `s1.ygo233.com:233`（配置页可改；`host` 的 `room` 留空自动命名，也可写 `M#房名`/`T#房名` 等 233 房间代码；`join` 的 `room` 留空=随机匹配）。
+
+
+
 启用 `ygo_engine` 后只注入**两个**工具（省 token）：
 
 | 工具 | 用途 | 关键参数 |
@@ -165,7 +176,7 @@ sh plugin/scripts/install_ygo_bridge.sh
 
 ```
 game_ygo op=decks                      # 看可用卡组
-game_ygo op=host room=arena deck=dragon.ydk server=127.0.0.1:7911
+game_ygo op=host room=arena deck=dragon.ydk server=s1.ygo233.com:233
 # 等真人进房后
 game_ygo op=ready
 game_ygo op=start                      # 房主开始
@@ -187,11 +198,12 @@ game_ygo op=build_deck name=demo.ydk
 
 ## 5. 自动模式（可选）
 
-配置页打开「自动决策（需 Jev/laya）」后：
+配置页勾选「允许 Jev/laya 自动决策」并配置 Jev/laya 后：
 
 - 有可用后端（Jev 有 key / laya 已加载）→ 引擎自动操作，主 LLM 在关键阶段被征询战术。
 - 每次决策**只问一个问题**（`next_action`，选项 id 单选），不再发送一堆用不到的问题；没有合法选项（对手回合等待时）**完全不发请求**。
-- 预输入链按**语义匹配**执行后续选项，选项不再合法立即停下重决策。
+- 预输入链先校验全部选项并冻结语义，后续按语义匹配执行；任一选项不再合法立即停下返回现场。
+- 多选决策（祭品/素材/凑和）自动从预校验的合法组合里选，含合计校验。
 - 无后端 → 自动回退主 LLM 手动，绝不会用通用按键基线在决斗里乱点。
 
 ---
@@ -221,13 +233,13 @@ game_ygo op=build_deck name=demo.ydk
 | 现象 | 原因与处理 |
 |---|---|
 | `YGO 桥连接失败` | 桥没启动/端口错。可直接让 bot「install_bridge」自动装，或配置页点「⬇ 一键安装/更新桥」（装完自动启动），看面板日志/`bridge.log`。端口默认 5274，**不是**通用桥 17878。 |
-| 公共服连不上/被断开 | 检查服务器地址与端口（通常 7911）、房名/密码、协议版本是否匹配（本桥使用上游当前版本）；公司/校园网可能封禁非 HTTP 端口。 |
+| 公共服连不上/被断开 | 检查服务器地址与端口（默认 233 服 `s1.ygo233.com:233`；也可 `koishi.momobako.com:7210`、`mygo.superpre.pro:888` 或本机 EDOPro `127.0.0.1:7911`）、房名/房间代码、协议版本；公司/校园网可能封禁非 HTTP 端口。 |
 | 安装桥失败 | 看面板安装日志：缺 .NET 8 SDK / git / Python 时按提示安装；NuGet 或 GitHub 访问受限时先配置代理再重跑脚本（幂等）。 |
 | `进房失败：房间不存在` | 网络模式下房间必须已存在；先让对方建房，或用 `op=host` 自己建。 |
 | `开始对局失败` | 双方都要进房并 `ready`，且只有房主能 `start`。 |
 | `选项当前不合法` | 局面已变化（对手响应/阶段推进）。按返回的最新选项重新选择，属于正常保护。 |
 | 操作被拒绝（`ok:false`） | 引擎判定非法；插件会如实返回，不会假装成功。检查是否重复攻击、重复通常召唤等。 |
-| 没有自动打牌 | 默认就是主 LLM 手动模式；要自动需在配置页打开 `ygo_auto` 并配好 Jev/laya。 |
+| 没有自动打牌 | 默认就是主 LLM 手动模式；要自动需在配置页勾选「允许 Jev/laya 自动决策」并配好 Jev/laya。 |
 
 ---
 
@@ -245,8 +257,8 @@ KIRAAI_ROOT=/path/to/KiraAI python3 tests/kira_real_load_test.py   # 真实框�
 python3 tests/ygo_installer_test.py           # 插件侧桥安装/启动/停止 11 项
 
 # 真实引擎桥（.NET 8）
-sh plugin/scripts/install_ygo_bridge.sh       # 从零一键安装（已实测通过）
-~/KiraYgoBridge/selftest.sh                   # 引擎语义自测 27 项（选项↔引擎响应一致）
+sh scripts/install_ygo_bridge.sh       # 从零一键安装（已实测通过）
+~/KiraYgoBridge/selftest.sh                   # 引擎语义自测 32 项（选项↔引擎响应一致 + 合计校验）
 ```
 
 真实引擎桥接入后，建议先用 `game_ygo_duel op=state` 核对它返回的手牌/场面/选项是否与客户端一致，再开始自动操作。

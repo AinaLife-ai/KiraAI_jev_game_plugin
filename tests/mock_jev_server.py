@@ -9,6 +9,7 @@ respects the request schema (state + questions) and returns typed answers with
 calibrated-looking probabilities so the whole pipeline can be exercised.
 """
 from __future__ import annotations
+import _bootstrap  # noqa: E402,F401
 
 import json
 import threading

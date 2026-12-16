@@ -11,6 +11,7 @@ Covers, with NO Jev/laya backend configured (main LLM plays through tools):
 Run: python3 tests/ygo_network_test.py
 """
 from __future__ import annotations
+import _bootstrap  # noqa: E402,F401
 
 import asyncio
 import os
@@ -29,9 +30,9 @@ kira_stubs.install()
 import requests  # noqa: E402
 import mock_ygo_bridge as mock  # noqa: E402
 
-from plugin.main import KiraGameAgentPlugin  # noqa: E402
-from plugin.tools import build_tools_for  # noqa: E402
-from plugin.ygo_ops import options_map  # noqa: E402
+from jev_game_plugin.main import KiraGameAgentPlugin  # noqa: E402
+from jev_game_plugin.tools import build_tools_for  # noqa: E402
+from jev_game_plugin.ygo_ops import options_map  # noqa: E402
 
 PASS = 0
 FAIL = 0
@@ -212,8 +213,10 @@ async def main() -> int:
         s = snap()
         summon_oid, _ = find_option(s, lambda a: a["action"] == "summon" and a.get("card") == "Mystic Tomato")
         out = await duel("chain", options=f"{summon_oid},999")
-        check("chain aborts on stale option", "已执行 1 步" in out and "不合法" in out, out[:240])
-        check("chain first step really happened", any(c["name"] == "Mystic Tomato" for c in me.field), str(me.field))
+        check("chain pre-validates all options", "选项 999 当前不合法" in out, out[:240])
+        check("invalid chain executes nothing", not any(c["name"] == "Mystic Tomato" for c in me.field), str(me.field))
+        out = await duel("chain", options=f"{summon_oid}")
+        check("valid chain executes", "已执行" in out and any(c["name"] == "Mystic Tomato" for c in me.field), out[:200])
         s = snap()
         check("chain re-reads live options", "合法选项" in out)
 

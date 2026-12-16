@@ -17,6 +17,7 @@ instant local duel against the built-in AI (used by tests/ygo_demo.py).
 Run: python3 tests/mock_ygo_bridge.py  (listens on 127.0.0.1:5274)
 """
 from __future__ import annotations
+import _bootstrap  # noqa: E402,F401
 
 import json
 import random

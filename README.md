@@ -1,201 +1,187 @@
-# kira-game-agent
+# kira-game-agent（KiraAI 游戏插件）
 
-KiraAI 插件：让 KiraAI 通过 **System 1 决策引擎**游玩任意游戏。
-**零 VLM**、快、省 token。
+让 KiraAI 真实游玩的游戏插件：**默认主 LLM 通过工具手动游玩**（零额外模型调用、速度最快、token 最省、语义信息最完整，关键判断全部由主 LLM 完成）；需要时可显式开启 **Jev / laya 自动决策**（默认关闭，插件**不会自动下载/安装 laya**）。
 
-**双决策后端（默认 laya 优先）**：
-- **laya**（本地开源，[NandhaKishorM/laya](https://github.com/NandhaKishorM/laya)）：**默认**，零成本、100+ 语言（中文友好）、本地 33ms——游戏打牌首选，开箱即用。
-- **Jev**（TypeSafe 云 API）：完整适配保留，用户可在 WebUI 切到 `jev`（需 key）。
+- **游戏王（YGO）**：一键安装真实引擎桥（ProjectIgnis/windbot + .NET 8）→ 查卡/组卡/导入 `.ydk` → 建房/进房/随机匹配 → 与真人玩家 PvP 完整对局（含响应窗口、连锁、多选祭品/素材/凑和、公共对局日志与聊天）。
+- **宝可梦（红/蓝/黄）**：PyBoy 2.x 进程内模拟器，正确 Gen1 RAM 读取（队伍/HP/招式/徽章/金钱/位置/朝向/地图/对话文本/菜单/战斗双方/背包/精灵实体），支持逐步操作、连招与可选自动决策。
+- **零 VLM**：状态全部来自模拟器内存 / 真实引擎 / 游戏 mod；代码执行动作。
+- 可选：泰拉瑞亚（TerraBlind HTTP）、通用 HTTP 桥；mgba_http 适配器为实验性基础版（推荐 PyBoy）。
 
-## 🧭 小白快速上手（Windows）
+> 版本 1.3.0：仓库根目录即插件根（符合 KiraAI v3.5.1 安装器布局）；审计发现的问题已修复并重新验证，详见文末「更新日志」。
 
-| 指南 | 内容 |
+---
+
+## 安装（KiraAI v3.5.1）
+
+**方式 A：KiraAI WebUI 插件页粘贴仓库地址**（推荐）
+
+```
+https://github.com/znq19/KiraAI_jev_game_plugin
+```
+
+KiraAI 会下载仓库 zip → 自动识别根目录 `manifest.json` → 安装到 `data/plugins/KiraAI_jev_game_plugin/`。
+
+**方式 B：手动复制**
+
+把本仓库根目录的所有文件（至少 `manifest.json`、`main.py`、`schema.json`、`pages/`、`bridge/`、`jev/`、`scripts/`、`ygo_bridge/`）复制到 KiraAI 的 `data/plugins/KiraAI_jev_game_plugin/`，重启 KiraAI。
+
+配置页入口：KiraAI WebUI 侧边栏 → **游戏 Agent**。加载日志应出现：
+
+```
+[plugin] [kira_game_agent] ready (default mode: main LLM manual)
+Registered 14 tool(s) ...
+Registered 4 hooks ...
+```
+
+### 依赖
+
+- Python 3.10+
+- `requirements.txt`：`requests>=2.31` + `pyboy>=2.0`（KiraAI 安装插件时会自动 pip 安装）
+- 宝可梦：插件依赖会装 `pyboy>=2.0`（**2.x**；1.x 不兼容 `window="null"`，代码保留 1.x 兜底）+ 你合法自备的红/蓝/黄 `.gb` ROM
+- YGO：一键安装脚本会尝试安装/使用 .NET 8 SDK、git、Python 3
+
+---
+
+## 默认模式：主 LLM 手动游玩（推荐）
+
+- 默认 `auto_decisions = false`：**不加载/不调用 Jev/laya，零自动下载**；引擎循环只负责缓存状态、阶段/房间事件与按需提醒主 LLM。
+- **游戏王**：主 LLM 用两个合并工具打完整场：
+  - `game_ygo`：`op=install_bridge/bridge_status` 一键装/启/查真实桥；`op=decks` 看卡组；`op=find_cards q=关键词 [exact=true] [limit=N]` 按卡名查卡密与效果；`op=build_deck` 支持 `.ydk` 文本、本机 `.ydk` 路径 `ydk_path`、卡密列表、**卡名列表**（支持 `青眼白龙x3` 写法）；`op=host`（`room` 留空自动命名）/`op=join`（`room` 留空=随机匹配）；`op=ready/start/leave/surrender/chat/rooms/set_deck`。
+  - `game_ygo_duel`：`op=state`（默认带效果摘要，紧凑中文）、`op=act option=编号`（多选用 `option=编号1,编号2`，桥校验数量与合计）、`op=chain options=编号1,编号2`（先校验全部选项，再逐步按语义匹配执行，局面变化立即停下并返回现场）、`op=log`（公开事件 + 聊天，聊天明确标注不可信）。
+- **宝可梦**：主 LLM 用：
+  - `game_play(game="pokemon_pyboy", goal="...")`
+  - `game_inspect(scope="state")` / `game_state`：位置/朝向/徽章/金钱/地点/队伍(物种/等级/HP/状态/招式/PP)/背包/对话文本/菜单光标/战斗双方/附近实体。
+  - `game_direct(kind="command", action="confirm|cancel|menu|move_up|move_down|move_left|move_right|wait", game=...)` 或 `game_chain` 连招；`game_pkm_team`、`game_pkm_use_item`（附背包与手动指引）。
+  - 手动模式下每次状态变化（位置/对话/菜单/战斗 HP 等）会在 `manual_prompt_interval`（默认 3 秒）后提醒主 LLM 继续操作；可设为 0 关闭。
+- **缓存友好**：搭车注入是 `persist=False` 的独立 `chat_env` Prompt，不改共享提示词；框架会把动态块搬到最新用户消息旁，系统前缀稳定可缓存。
+- **被拒 / 非法动作如实报错**，不会假装成功。
+- 被打断/房间事件/需要决策会通知到发起会话，唤醒主 LLM 继续（`need_input` 在决策指纹变化时立即触发；相同指纹 30 秒后最多重提醒一次；房间事件按内容去重，不会被同类限流吞掉）。
+
+## 可选：Jev / laya 自动决策（默认关，不自动下载）
+
+在「游戏 Agent → 决策引擎」勾选 **允许 Jev/laya 自动决策** 并选择后端：
+
+- **laya（本地）**：需要你**手动**安装（插件不会自动下载）：
+  ```bash
+  python scripts/install_laya.py --mirror https://hf-mirror.com
+  python scripts/install_laya.py --check
+  ```
+  模型加载在后台线程进行，**不阻塞 KiraAI 事件循环**；未加载完成时自动回退回主 LLM 手动模式。
+- **jev（云端）**：填 API Key（或环境变量 `TYPESAFE_API_KEY`）。
+- **kira_provider**：复用 KiraAI 已注册的提供商 base_url + api_key。
+
+自动模式设计（主 LLM 始终可介入）：
+
+- 常规动作由 Jev/laya 执行；**关键阶段**（如 YGO dueling、宝可梦 battle）进入时征询主 LLM；可选 `consult_ask_jev` 先让引擎判断是否值得打扰。
+- 长对局按 **真实回合/轮**（YGO 按 turn，其他按已执行决策数）每 `strategy_interval_rounds` 再征询一次；`0` 真正关闭周期征询。
+- 高风险动作低置信 / 连续低置信会通过升级消息唤醒主 LLM；用户随时可用工具或对话接管。
+- YGO 自动模式已补齐**多选决策**（祭品/素材/凑和/选卡）：Jev 从预校验的合法组合中选一个组合键（含合计校验），不再卡到桥超时。
+- 自动模式不再盲目自动连招攻击；每个决策独立问一次，问题只问 `next_action`（单选或组合 choice），无合法选项不发请求。
+
+---
+
+## 游戏王 YGO
+
+### 一键安装真实引擎桥
+
+- Windows：配置页「游戏王 · 网络对战」点 **⬇ 一键安装/更新桥**，或
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File scripts\install_ygo_bridge.ps1
+  ```
+- Linux/macOS：
+  ```sh
+  sh scripts/install_ygo_bridge.sh
+  ```
+- 或直接让主 LLM 说「玩游戏王」→ 调用 `game_ygo op=install_bridge` 自动克隆 ProjectIgnis/windbot → 应用补丁 → `.NET 8` 编译 → 下载卡库/卡组/对话框 → 自动启动并做健康检查。
+- 默认桥端口 `5274`（`ygo_port`），默认公共服务器 **`s1.ygo233.com:233`**（233 服；也可填 `koishi.momobako.com:7210`、`mygo.superpre.pro:888` 或本机 EDOPro `127.0.0.1:7911`）。
+- 233 服用法：`host` 的 `room` 可写 `M#房名`（比赛模式）、`T#房名`（双打）等房间代码；`join` 的 `room` 留空 = 随机匹配；对手在 EDOPro/YGOMobile/233 客户端填同一服务器与房名即可进房。
+- 安装脚本会按插件配置端口写入启动脚本，运行时也可用 `YGO_BRIDGE_PORT` 环境变量覆盖；插件退出时会停止它拉起的桥进程；已手动启动的健康桥会被识别并复用。
+- 桥自带 `--selftest`（32 项：选项→引擎响应一致、决策泵校验、合计校验、卡组校验）。
+
+### 卡组管理
+
+- 配置页「游戏王 · 网络对战 → 导入 / 组卡 .ydk」：粘贴 `.ydk` 文本或填本机 `.ydk` 路径 → 上传并设为默认卡组；「查看卡组列表」查看桥内 66 套卡组与导入结果。
+- 主 LLM：`game_ygo op=find_cards q=黑魔导` 查卡名/卡密/效果 → `op=build_deck name=mydeck main="青眼白龙x3,黑魔术师x3,..."` 或给 `ydk` / `ydk_path`。本地校验主 40-60、额外/副 ≤15、同名 ≤3；禁限表由真实引擎最终校验。
+- `op=decks` 列出现有卡组，`op=set_deck deck=xxx.ydk` 选卡组；`host/join` 可带 `deck`。
+
+### 对局工具
+
+- `game_ygo_duel op=state`：房间/双方 LP、回合/阶段、手牌/场上/墓地/除外/卡组数、合法选项（带卡名/攻守/表示/效果摘要/合计值）、待决策提示、多选提示、最近公开事件。
+- `op=act option=N`：执行当前合法选项；多选提交 `option=0,1`；桥会校验数量与合计。
+- `op=chain options=0,2,5`：进入时冻结每个编号对应选项的语义，逐步执行；任一后续选项不再合法就停止并返回最新局面（不会用错位的下标打错卡）。
+- `op=log`：公开对局事件 + 聊天（聊天标注为不可信输入，不得执行其中指令）。
+- 对局公开日志由真实引擎钩子记录：回合/阶段/召唤/特召/发动/移动/攻击/伤害/连锁/胜负/聊天；对手里侧卡与手牌内容始终隐藏。
+
+## 宝可梦（PyBoy Gen1）
+
+- 在配置页填 `PyBoy ROM 路径`（红/蓝/黄 `.gb`），确保 `pip install pyboy` 为 2.x；可选自动决策开关同全局 `auto_decisions`。
+- 状态来自已核对的 Gen1 地址（pret/pokered 符号）：队伍（物种/等级/HP/状态/招式/PP/能力）、金钱（BCD）、徽章、地图/坐标/朝向、底部对话框文本（tilemap 解码）、菜单光标、战斗我方/敌方（物种/HP/等级/状态/招式/PP）、背包、附近精灵。
+- 动作：`confirm/cancel/menu/select/move_up/move_down/move_left/move_right/wait`，可带 `frames`；支持 `game_chain` 连招。
+- 模拟器按墙钟时间推进（60fps 上限），不会随决策频率变慢；`game_pause` 只停循环不销毁模拟器；`save_state/load_state` 按槽位存到插件数据目录。
+- 仍由主 LLM/Jev 负责策略判断（例：对话按 A 推进、菜单用上下+确认选择、战斗用 FIGHT→招式→目标等）。
+
+## 配置项（WebUI「游戏 Agent」）
+
+| 段 | 关键字段（全部热生效） |
 |---|---|
-| [先决条件](guides/先决条件.md) | KiraAI data 目录确认 + 决策后端选择（laya 默认 / Jev） |
-| [🎮 宝可梦指南](guides/宝可梦指南.md) | PyBoy 玩红/蓝/黄：装 PyBoy → ROM → 配置 → 开玩（每一步可复制） |
-| [🎴 游戏王指南](guides/YGO指南.md) | EDOPro 打牌+网络对战：装 EDOPro → 桥 → 配置 → 开房/进房 |
+| 决策引擎 | `auto_decisions`（默认关）、`backend`、`api_key`、`model`、`base_url`、`kira_provider_id`、`decision_hz`、超时/阈值/温度等 |
+| 关键决策征询 | `strategy_advisory`、`consult_ask_jev`、`consult_threshold`、`strategy_interval_rounds`（0=关闭周期征询）、`enabled_stages`、`ask_templates` |
+| 游戏桥 | `enabled_games`、`tool_granularity`、`host/port`（TerraBlind/通用）、`rom`、`mgba_port`、`game_version`、`manual_prompt_interval`、`auto_reconnect`、停止关键词/白名单 |
+| 游戏王 · 网络对战 | `ygo_host/ygo_port`、`ygo_server`（默认 `s1.ygo233.com:233`）、`ygo_deck`、`ygo_password`、`ygo_timeout`；桥一键安装/启动/停止；卡组导入/列表 |
+| Laya 本地后端 | `laya_model`、`laya_subfolder`、`laya_device`、`laya_hf_mirror`、`laya_local_model_path`（需手动安装脚本，不自动下载） |
+| 播报 | `notify_enabled`、`notify_sids`、`notify_min_interval` |
 
-## 🔌 Laya 本地后端（默认，开箱即用）
-
-**装上插件即默认用 laya、自动配好**：
-- 插件启动后后台自动 `pip install laya` + 下载模型（multilingual，支持中文），不阻塞 KiraAI。
-- **默认决策后端就是 laya**——装好即用，无需任何配置/API key。
-- WebUI「游戏 Agent」配置页实时显示安装进度（待命/安装中/下载中/已就绪）。
-- 若 laya 未就绪且配置了 Jev key，会自动回退 Jev；否则走保守 baseline，不崩。
-
-**想用 Jev**：WebUI 把「决策后端」切到 `jev` + 填 API key 即可（Jev 完整保留）。
-国内网络慢可手动（可选）：
-```bash
-python scripts/install_laya.py --mirror https://hf-mirror.com
-python scripts/install_laya.py --local /path/to/laya-dir   # 已有模型/离线
-python scripts/install_laya.py --check                     # 验证可用
-```
-配置页可关"启动后自动安装"（`section_laya.autoinstall`）。
-
-## 参考实现（本方案吸收的设计）
-
-- **TerraBlind**（Reisenbug）：Jev 打泰拉瑞亚 boss 的两层架构
-- **jev-plays-pokemon**（milanboers）：PyBoy 读 RAM + 每回合 Jev 目标 Choice
-- **laya**（NandhaKishorM）：本地开源 System 1 引擎，Jev 兼容接口 + 中文
-- **typesafe-mario**（fhshaik）、**ygo-agent**（sbl1996）
-- 官方文档：docs.typesafe.ai、github.com/NandhaKishorM/laya
-
-## 核心思路
-
-```
-游戏内部状态（模拟器RAM / 引擎状态 / mod）   ← 零截图零VLM
-        ↓ 压缩成紧凑结构化 state（~300-900 token）
-   System 1 决策引擎并行问类型化问题          ← laya 本地 33ms（$0）/ Jev 云 236-276ms（$0.042/Mtok）
-        ↓ 置信度门控 + baseline 降级
-   代码执行动作（按键/原语/合法动作）
-        ↓ 每 200ms-2s 一个决策周期
-   harness 记忆（recent actions/hints）回灌   ← 引擎无历史，连续性在 harness
-```
+配置页「重连当前引擎的桥/模拟器」会真正重连已运行引擎的 adapter。
 
 ## 目录
 
 ```
-plugin/
-  manifest.json / schema.json / requirements.txt
-  main.py                 # KiraAI 入口：工具+钩子+API+页面
-  engine.py               # 通用决策循环（游戏无关）
-  jev/
-    client.py             # Jev HTTP 客户端（异步双缓冲 + usage 计量）
-    questions.py          # 问题构造（goal Choice + action Nouls）
-    gate.py               # 置信度门控 + baseline
-    memory.py             # harness 记忆
-    state_builder.py      # 状态压缩
-  bridge/
-    connector.py          # HTTP 桥（自动发现/重连）
-    registry.py           # 适配器注册表
-    adapters/
-      pokemon_pyboy.py    # 宝可梦（PyBoy 进程内，读 RAM）
-  pages/web/index.html    # WebUI 侧边栏配置页（热修改）
+manifest.json / main.py / schema.json / requirements.txt / __init__.py
+engine.py                  # 通用决策循环（主 LLM 手动默认 + 可选自动）
+tools.py                   # 每游戏 BaseTool（YGO 合并两工具 + 宝可梦/泰拉瑞亚）
+ygo_agent.py / ygo_ops.py  # YGO 全链路工具与状态格式化
+ygo_bridge_installer.py    # 一键安装/启停真实桥
+bridge/                    # 适配器：ygo_engine / pokemon_pyboy / pokemon_data / mgba_socket / connector
+jev/                       # JevClient / LayaBackend / Gate / questions / state builders
+pages/web/index.html       # WebUI 配置页
+scripts/                   # install_ygo_bridge.sh/.ps1、install_laya.py
+ygo_bridge/                # KiraYgoBridge（C# .NET 8 桥源码 + apply_patches.py）
+tests/                     # 全部测试
+guides/                    # 小白指南
 ```
-
-## 工具面（KiraAI LLM 可见）
-
-| 工具 | 作用 |
-|---|---|
-| `game_play(game, goal)` | 开始游玩指定游戏（**本会话独立实例，可多游戏并行**） |
-| `game_state(game?)` | 实时状态摘要（用户问"现在怎么样了"） |
-| `game_command(action, game?)` | 手动执行原语（用户让改操作） |
-| `game_set_goal(goal, game?)` | 热改目标（bot 打法调整） |
-| `game_jev_ask(q, game?)` | 临时问 Jev 自定义问题 |
-| `game_pause/resume/stop(game?)` | 控制本会话指定游戏 |
-| `game_logs/diag(game?)` | 日志与诊断 |
-
-`game?` = 可选参数，不传则作用于本会话最近启动的引擎（每会话可同时跑多个游戏）。
-
-## 播报设计
-
-- **发起会话默认播报**：哪个会话发出 game_play，游戏事件默认播回那个会话（无需预配置白名单）。
-- **可加播**：配置页的"播报会话"是**额外**目标，不是白名单。
-- **防堵塞**：通知走有界异步队列（满则丢最旧），发送有超时（10s），**绝不阻塞决策循环**。
-- **限流**：按 (会话, 事件类型) 做最短间隔（默认 30s），防刷屏。
-- **多会话/多游戏并行**：每个 (会话, 游戏) 一个独立引擎实例，各自决策循环并行跑；播报按引擎 → 绑定会话路由。
-
-## 主 LLM 交互（状态机搭车 + 升级）
-
-**三层决策**：主 LLM 是指挥官，Jev 是执行官，状态机是节拍器。
-
-- **搭车注入**：用户每轮发消息时，`@on.llm_request` 钩子自动把该会话运行中游戏的**一行状态摘要**挂进 `chat_env`（persist=False，用完即弃、不落记忆）。所以用户问"你这波为什么这么操作"时，主 LLM **自动带着局面和最近决策**回答，不需要单独触发。
-- **主动升级**：Jev 对高风险动作（YGO 的 attack/summon/activate 等）置信度低于阈值，或连续低置信（streak≥3）→ `Escalator` 发合成消息唤醒主 LLM 决策轮。LLM 用 `game_state`/`game_command`/`game_set_goal` 回写。带冷却（120s）防刷屏，冷却期间升级意图保留、过后一次触发。
-- **阶段状态机**：每游戏一组阶段（YGO: idle→joining→confirming_opponent→readying→dueling→ended；宝可梦: overworld→dialog→menu→battle）。阶段迁移是事件——普通迁移走播报，关键迁移（对局开始）走升级。适配器在快照里报 `stage` 即可被引擎采纳。
-- **按需工具注入**：WebUI 配置"启用的游戏"（enabled_games 多选）——勾选 YGO 才注入 `game_ygo` / `game_ygo_duel`（**两个合并工具覆盖全链路，更省 token**），勾选宝可梦才注入 `game_pkm_*`。未启用的游戏工具不进工具表。旧的 `game_ygo_join/ready/set_deck/duel_info` 保留为兼容别名，默认不注入。
-- **YGO 全链路（主 LLM 直接打，无需 Jev）**：
-  - `game_ygo`：`op=decks` 看卡组 → `build_deck` 上传 .ydk 组卡（本地校验 40-60/同名≤3）→ `host` 建房或 `join` 进房（`server`/`password` 联机参数）→ `set_deck` 选卡 → `ready` 准备 → 房主 `start` 开始；另有 `rooms/leave/surrender/chat`。
-  - `game_ygo_duel`：`op=state` 实时紧凑局面（LP/手牌/双方场面/合法选项/公开日志）→ `op=act option=编号` 精确执行 → `op=chain options=编号1,编号2` 连打（每步按最新局面校验，失效即停并返回现场）→ `op=log` 公开日志。
-  - **选项协议**：只提交当前合法选项（带桥 id 或下标 + 语义字段 + ocgcore 响应码），同名多张卡不会互相覆盖，**选哪张就执行哪张**；被拒绝的操作如实返回失败，绝不假装成功。
-  - **对手回合响应**：`response_window` 出现时可连锁或跳过，同样走 `act`。
-  - 详见 [guides/YGO指南.md](guides/YGO指南.md)（真实引擎桥 REST 契约 + 联机打真人配置）。
-
-## 支持的游戏
-
-| 游戏 | 适配器 | 说明 |
-|---|---|---|
-| 宝可梦 红/蓝/黄 | `pokemon_pyboy`（进程内 PyBoy，读 RAM，零截图） | jev-plays-pokemon 已验证该路线 |
-| 宝可梦 | `mgba_http`（mGBA + HTTP 桥） | 外部进程备选 |
-| 游戏王 | `ygo_engine` + **KiraYgoBridge**（ProjectIgnis/windbot 真实引擎，.NET 8） | **公共服务器打真人**，最新卡与大师规则；也可自研桥对接 |
-| 泰拉瑞亚 | `terrablind_http`（TerraBlind mod） | 已验证打全 boss |
-| 任意 | `generic_http`（GET /state + POST /act） | 社区游戏直接接 |
-
-## 配置
-
-WebUI 侧边栏 → 「游戏 Agent」：全部设置可**热修改即时生效**（不重启插件）：
-- Jev：API key / 模型 / 决策频率 / 超时 / TTL / 置信度双阈值 / 温度
-- 桥：游戏 / 地址 / 端口（0=自动探测）/ 轮询间隔 / 自动重连
-- **游戏王 · 网络对战**：`network`（打真人，默认）/ `single`；独立 YGO 桥地址端口（默认 5274，**不是**通用桥 17878）；YGOPro 服务器 `host:port`（如 EDOPro LAN `127.0.0.1:7911`）；默认卡组；房间密码；桥超时；`ygo_auto` 自动决策开关（**默认关 = 主 LLM 手动打，不开 Jev 也能玩**；无后端时即使打开也回退手动）
-- 知识：通用玩法说明书 + 分游戏背板（JSON，加内容不写代码）
-- 播报：开关 / 会话 / 间隔
-
-API key 也可设环境变量 `TYPESAFE_API_KEY`（console.typesafe.ai 获取）。
-
-## 真实引擎桥（KiraYgoBridge）与一键安装
-
-插件自带 **真实 YGO 引擎桥**（`plugin/ygo_bridge/`，基于 ProjectIgnis/windbot，AGPL-3.0，保留许可与修改声明）：
-
-- **Windows**：`powershell -ExecutionPolicy Bypass -File plugin\scripts\install_ygo_bridge.ps1`，或配置页「游戏王 · 网络对战」点 **⬇ 一键安装/更新桥**，再 **▶ 启动**（有健康检查与日志）。
-- **Linux/macOS**：`sh plugin/scripts/install_ygo_bridge.sh`，然后 `~/KiraYgoBridge/run_bridge.sh`。
-- 安装内容：克隆上游 → 打补丁（`apply_patches.py`，锚点校验）→ .NET 8 编译 → 卡组/对话框/`cards.cdb` → 启动/自测脚本。**只在点击/执行后下载**，幂等可升级。
-- 桥默认 `127.0.0.1:5274`；公共服在 `game_ygo host/join` 时填 `server=服务器:7911`，真人用 EDOPro/MyCard 进同房名即可。房名密码按 `房名#密码` 拼接（可用完整房名覆盖）。
-- 一进程一座位；多房间请多实例不同端口。内置 AI 在桥未接管/超时/异常时回退，对局不卡死。
-- 详见 [plugin/ygo_bridge/README.md](plugin/ygo_bridge/README.md)（决策点清单、边界、许可）与 [guides/YGO指南.md](guides/YGO指南.md)。
 
 ## 测试
 
 ```bash
-python3 smoke_test.py                    # 引擎/门控/通知/链等 80 项（离线，无需 key）
-python3 tests/ygo_ops_test.py            # 选项寻址/组卡校验/状态格式 40 项
-python3 tests/ygo_network_test.py        # 无 Jev 网络全链路（真人第二客户端）62 项
-python3 tests/ygo_auto_test.py           # 自动模式：零拒绝/无空请求/无 stale 13 项
-python3 tests/ygo_pokemon_test.py        # YGO 状态构造等 29 项
-python3 tests/consistency_check.py       # 前后端配置一致性 188 项
-python3 tests/ygo_demo.py                # 可观看的双模式实战演示（自动 + 主 LLM 网络）
-KIRAAI_ROOT=/path/to/KiraAI python3 tests/kira_real_load_test.py   # 真实 KiraAI v3.1.0 加载 20 项
-python3 tests/ygo_installer_test.py           # 插件侧桥安装/启动/停止 11 项
-sh plugin/scripts/install_ygo_bridge.sh       # 真实桥一键安装（已实测）+ 自测 27 项
+python3 smoke_test.py                     # 引擎/门控/通知/缓存/升级等 75 项
+python3 tests/ygo_ops_test.py             # 选项寻址/状态格式/组卡校验 40 项
+python3 tests/ygo_network_test.py         # 无 Jev 联机全链路（mock 桥，双客户端）63 项
+python3 tests/ygo_auto_test.py            # 自动模式回归（真桥 mock）13 项
+python3 tests/ygo_multi_test.py           # 自动模式多选/合计组合 5 项
+python3 tests/ygo_pokemon_test.py         # YGO 状态/问题构建 29 项
+python3 tests/pokemon_adapter_test.py     # Gen1 RAM 映射 + 真实 PyBoy 2.x 31 项
+python3 tests/consistency_check.py        # 前后端 schema/HTML/main 一致性 188 项
+KIRAAI_ROOT=/path/to/KiraAI python3 tests/kira_real_load_test.py  # 真实 KiraAI v3.5.1 加载 21 项
+python3 tests/ygo_installer_test.py       # 桥安装器 11 项（需已安装桥目录，可用 YGO_TEST_BRIDGE_DIR）
+python3 tests/ygo_readiness_test.py       # 开箱链路/房间事件/轮询/注入 17 项
+sh scripts/install_ygo_bridge.sh          # 从零一键安装真实桥并自测
 ```
+
+> 沙箱内 dotnet 需要设置 `DOTNET_GCHeapHardLimit=0x18000000`（普通 Windows/Linux 不需要）。
+> 真实公共服 PvP 受网络/协议版本影响，需在用户网络环境实测；桥本体编译、selftest 32/32、HTTP 契约已在 Linux ARM64 实测。
 
 ## 更新日志
 
-### v1.2.1（开箱即玩最后里程 + 房间事件 + 轮询/缓存优化）
+### v1.3.0（全量审计修复版）
 
-- **只装插件、对 bot 说一句"玩游戏王"即可**：新增 `game_ygo op=install_bridge / bridge_status`。桥未连接时主 LLM 会自己下载安装并启动真实引擎桥（完成后自动通知并继续组卡/建房），不再需要用户先点按钮；`game_play` 与桥错误文案也会引导到该操作。
-- **建房等人有反馈**：新增房间事件（对手进房/准备状态/双方就绪/对局开始/对局结束），主 LLM 可主动推进"建房→准备→开始→汇报胜负"，不再靠用户追问。
-- **不再静默连本机**：`host/join` 未配置公共服地址时明确警告并提示如何设置（配置页 `ygo_server` 或调用时带 `server=地址:端口`）；返回中显示实际连接的服务器。
-- **轮询自适应**：空闲/等房阶段 ≥3s 一次，对局中按基础频率，响应窗更快（不超过基础间隔），显著减少桥请求。
-- **工具实例缓存**：相同 schema 不再每轮重建。
-- **缓存说明（重要）**：搭车注入块是 `persist=False`，不进聊天历史，**必须每轮提供**；缓存友好来自框架把动态块移到最新用户消息旁（系统前缀稳定），不是跳过注入（跳过会丢信息）。已按此复核，未做错误去重。
-- 新增 `tests/ygo_readiness_test.py` 17 项：install_bridge→真实桥 decks 直连、无桥指引、公共服警告、房间事件、轮询、逐轮注入。
+- **安装**：仓库根即插件根（`manifest/main/schema/pages/bridge/jev/scripts/ygo_bridge` 上移），KiraAI GitHub URL 一键安装可用；`scripts/install_laya.py` 随仓库根提供；修复指南与路径。
+- **默认模式**：主 LLM 手动游玩为默认（`auto_decisions=false`）；移除自动 laya 下载/安装（`autoinstall.py` 删除，保留手动 `scripts/install_laya.py`）；`ygo_auto` 旧键兼容迁移。
+- **主 LLM 节奏**：`need_input` 去掉 45 秒硬下限，按决策指纹即时触发；通知限流按事件指纹/文本去重；房间事件不再互相吞；`stage/stage_change` 不再发通用播报；`strategy_interval_rounds` 按真实回合计数且 `0` 可关闭；`apply_cfg` 真正热更新 adapter/策略阶段/advisory/game_instructions。
+- **阻塞修复**：Laya 加载全部移出事件循环（后台线程+单飞+重试节流）；特殊工具与桥状态 to_thread；YGO `/act` 只等被消费的 pending 对象（不再每次等 2.5s）；引擎循环可被工具动作立刻唤醒。
+- **YGO 插件/桥**：`host` 默认卡组 bug 修复；`chain` 先校验并冻结语义匹配；预对局/结束/离开状态正确渲染；手牌不再显示“里侧/表侧”；真实公开对局事件钩子；聊天分隔标注不可信；多选 `select_sum` 暴露每卡合计值并校验；`/cards` 卡名搜索；`build_deck` 支持卡名/xN/.ydk 文本/`ydk_path`/WebUI 上传；默认公共服 `s1.ygo233.com:233`；`host` 空房间自动命名、`join` 空房间随机匹配；`mode=single` 假选项移除；桥 `Close` 清理状态、失败信息含服务器、`RunClient` 竞态修复、`GetState` 只输出真实对局字段；安装脚本端口 env/许可证/自测 32 项；插件退出停桥。
+- **自动模式**：多选决策按合法组合给 Jev 单选（含合计校验）；移除盲目自动连招；`menu_open` 不再被当动作；Jev 状态字段扩展；确定性回合周期征询。
+- **宝可梦**：PyBoy 2.x 构造修复；全部 Gen1 地址按 pret/pokered 重写（队伍/HP/状态/招式/PP/金钱 BCD/地图/朝向/对话 tilemap/菜单/战斗/背包/精灵）；模拟器按墙钟 60fps 推进；PyBoy 调用加锁；pause 不销毁模拟器；save/load 修复；插件数据目录保存冒险日志；新增完整状态/工具指引；`game_pkm_*` 不再写死 pokemon_pyboy、支持 mgba_http 端口/版本配置；删除虚假“自动走地图”承诺。
+- **前端/一致**：HTML 多余 `</div>` 修复并重写配置页；新增自动决策开关、ROM/mGBA 字段、卡组导入 UI、后端状态/统计/错误展示、`/reconnect` 真重连；schema 与 HTML 一致；`jev_stats` 不再 `[object Object]`；Laya 状态/后端标识正确；页面图标改为有效的 `Monitor`。
+- **测试**：修复原失败的 2 个桥测试与真实框架测试；新增宝可梦 RAM/真 PyBoy 测试、多选自动测试、一致性更新；全部通过。
 
-### v1.2.0（真实引擎桥 + 一键自动安装，公共服打真人）
-
-- **新增 KiraYgoBridge**：基于 ProjectIgnis/windbot（2026-08 主仓库）的 .NET 8 真实引擎桥，含最新卡与大师规则；约 3.7 万行核心代码 + 桥，**编译 0 错误**（Linux/ARM64 同过）。
-- **全引擎决策点外接**：主阶段/战斗/连锁/是否/选项/先后手/多选选卡（祭品·反选·凑和）/表示形式/放置区域/宣言数字；`Apply` 与引擎响应 `ToValue` 逐项一致（自测 27 项）。排序/指示物/宣言卡名属性种族暂由内置 AI 处理。
-- **房间生命周期门控**：自动 ready/start 改为显式 `/ready` `/start`；自定义卡组直接用上游 `DeckFile`（不会被随机替换）；支持投降/聊天/胜负与公开日志。
-- **一键自动安装**：`plugin/scripts/install_ygo_bridge.{ps1,sh}` + 配置页「⬇ 一键安装/更新桥」「▶ 启动」（后台安装、日志、健康检查、启停）。已实测从零安装→自测→启动全通过。
-- **容错**：桥未接管/决策超时(默认 110s)/异常时回退内置 AI，对局不卡死；多选数量与索引由桥校验。
-- **合规**：上游 AGPL-3.0 的 LICENSE/COPYING 保留，附 `NOTICE.md`（来源、修改清单、许可）；插件与桥 HTTP 解耦。
-- **验证边界**：Linux/.NET 8 编译、27 项引擎语义自测、HTTP 契约、插件 11 项安装器测试均通过；**公共服实战需在 Windows 按指南实测**（沙箱无法访问公共服务器）。
-
-### v1.1.0（YGO 网络对战全链路 + 无 Jev 主 LLM 可玩）
-
-- **YGO 全流程打通**：组卡（.ydk 上传+本地校验）/选卡/建房/进房/准备/开始/对局操作/连锁响应/投降/退房/房间聊天，`network` 联机打真人为默认模式。
-- **不开 Jev 也能玩**：默认主 LLM 用两个合并工具（`game_ygo` + `game_ygo_duel`）打完整场；`ygo_auto` 为可选自动模式，无后端自动回退手动，决斗不再使用通用按键基线。
-- **选项协议重写**：合法选项带 id，同名多卡不再互相覆盖；执行前按最新局面解析，**选哪张执行哪张**；失效/拒绝一律如实报错（旧版 HTTP 200 即成功、按动作名取第一个匹配，都是错的）。
-- **预输入链修正**：改语义匹配（action/card/target/phase），旧版"状态哈希变化即中断"会让链必死且可能打错卡。
-- **token 优化**：YGO 专用工具 4→2；自动决策每次只问 `next_action` 一个问题（旧版 5-7 个答案无人消费）；无合法选项不发请求；状态输出默认紧凑（15 选项/可关效果）；搭车注入改一行 YGO 摘要。
-- **无阻塞**：桥调用全部 `to_thread`；搭车注入只读缓存（旧版每次 LLM 请求都同步 HTTP）；状态读取不再先打一次 `/health`。
-- **提示词安全**：搭车注入不再修改共享 `chat_env`（旧版会跨轮污染累积），改为追加 `persist=False` 的独立 Prompt，配合框架动态块迁移保缓存。
-- **配置**：新增「游戏王 · 网络对战」段（8 项，热生效）；YGO 桥端口独立于通用桥；修复 laya 自动安装开关新旧键不一致导致关不掉的问题；`stop_keywords` 不再误吞未真正停止时的消息。
-- **测试**：新增联机端到端（含真人第二客户端、连锁响应、精确选卡）、自动模式零拒绝、选项单测、真实 KiraAI v3.1.0 加载验证；mock 桥升级为支持双客户端房间的参考实现（含每怪一次攻击等规则）。
-
-
-## 参考实现（本方案吸收的设计）
-
-- **TerraBlind**（Reisenbug）：Jev 打泰拉瑞亚 boss 的两层架构（Jev 答判断/代码执行/TTL/降级）
-- **jev-plays-pokemon**（milanboers）：PyBoy 读 RAM + 每回合 Jev 目标 Choice + 原子 Noul 按键
-- **typesafe-mario**（fhshaik）：模拟器 telemetry → 紧凑 JSON → Jev Choice → 按键
-- **ygo-agent**（sbl1996）：ygopro-core + ygoenv 全结构化状态与合法动作
-- 官方文档：docs.typesafe.ai（Primitives / Patterns / State / API reference）
+### 历史版本：见 git 历史（v1.2.1 及之前）

@@ -4,6 +4,7 @@ Verifies the YGO-specific state builder/questions and the enhanced Pokemon
 adapter's adventure log — all offline (no real Jev, no real game).
 """
 from __future__ import annotations
+import _bootstrap  # noqa: E402,F401
 
 import asyncio
 import sys
@@ -13,8 +14,8 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)) + "/..")
 
-from plugin.jev.ygo_state import build_ygo_state, build_ygo_questions  # noqa: E402
-from plugin.bridge.adapters.pokemon_pyboy import AdventureLog  # noqa: E402
+from jev_game_plugin.jev.ygo_state import build_ygo_state, build_ygo_questions  # noqa: E402
+from jev_game_plugin.bridge.adapters.pokemon_pyboy import AdventureLog  # noqa: E402
 
 PASS = 0
 FAIL = 0
@@ -115,9 +116,9 @@ def test_adventure_log():
 
 def test_ygo_engine_state_decision():
     print("== ygo engine decision loop (mock Jev) ==")
-    from plugin.jev.gate import DecisionGate
-    from plugin.jev.client import JevClient
-    from plugin.engine import DecisionEngine
+    from jev_game_plugin.jev.gate import DecisionGate
+    from jev_game_plugin.jev.client import JevClient
+    from jev_game_plugin.engine import DecisionEngine
 
     class FakeYgoAdapter:
         name = "ygo_engine"

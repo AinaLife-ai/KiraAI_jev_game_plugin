@@ -9,6 +9,7 @@ Verifies:
 Run: python3 tests/consistency_check.py
 """
 from __future__ import annotations
+import _bootstrap  # noqa: E402,F401
 
 import json
 import re
@@ -16,9 +17,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SCHEMA = json.loads((ROOT / "plugin" / "schema.json").read_text(encoding="utf-8"))
-HTML = (ROOT / "plugin" / "pages" / "web" / "index.html").read_text(encoding="utf-8")
-MAIN = (ROOT / "plugin" / "main.py").read_text(encoding="utf-8")
+SCHEMA = json.loads((ROOT / "schema.json").read_text(encoding="utf-8"))
+HTML = (ROOT / "pages" / "web" / "index.html").read_text(encoding="utf-8")
+MAIN = (ROOT / "main.py").read_text(encoding="utf-8")
 
 PASS = 0
 FAIL = 0

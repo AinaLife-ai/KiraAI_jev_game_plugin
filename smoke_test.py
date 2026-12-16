@@ -10,19 +10,20 @@ import sys
 import os
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tests'))
+import _bootstrap  # noqa: E402,F401
 
-from plugin.jev.gate import DecisionGate  # noqa: E402
-from plugin.jev.memory import HarnessMemory  # noqa: E402
-from plugin.jev.state_builder import StateBuilder  # noqa: E402
-from plugin.jev.questions import build_action_questions, build_goal_questions  # noqa: E402
-from plugin.engine import DecisionEngine  # noqa: E402
-from plugin.jev.client import JevClient  # noqa: E402
-from plugin.session_mgr import SessionBindings  # noqa: E402
-from plugin.notify import NotifyRouter  # noqa: E402
-from plugin.stages import StageMachine, YGO_STAGES  # noqa: E402
-from plugin.escalate import Escalator  # noqa: E402
-from plugin.jev.laya_backend import LayaBackend  # noqa: E402
-from plugin.autoinstall import LayaAutoInstaller  # noqa: E402
+from jev_game_plugin.jev.gate import DecisionGate  # noqa: E402
+from jev_game_plugin.jev.memory import HarnessMemory  # noqa: E402
+from jev_game_plugin.jev.state_builder import StateBuilder  # noqa: E402
+from jev_game_plugin.jev.questions import build_action_questions, build_goal_questions  # noqa: E402
+from jev_game_plugin.engine import DecisionEngine  # noqa: E402
+from jev_game_plugin.jev.client import JevClient  # noqa: E402
+from jev_game_plugin.session_mgr import SessionBindings  # noqa: E402
+from jev_game_plugin.notify import NotifyRouter  # noqa: E402
+from jev_game_plugin.stages import StageMachine, YGO_STAGES  # noqa: E402
+from jev_game_plugin.escalate import Escalator  # noqa: E402
+from jev_game_plugin.jev.laya_backend import LayaBackend  # noqa: E402
 
 PASS = 0
 FAIL = 0
@@ -242,7 +243,7 @@ def test_stages():
 def test_escalate():
     print("== escalator ==")
     raised: list = []
-    e = Escalator(emit=lambda sid, r: raised.append((sid, r)), high_risk_threshold=0.85, low_conf_threshold=0.5, streak_limit=3, cooldown=0.05)
+    e = Escalator(emit=lambda sid, g, r: raised.append((sid, r)), high_risk_threshold=0.85, low_conf_threshold=0.5, streak_limit=3, cooldown=0.05)
     # high-risk low-conf -> escalate immediately
     e.note("attack", 0.4, "qq:gm:1", "ygo_engine")
     check("high-risk low-conf escalates", len(raised) == 1, str(raised))
@@ -371,7 +372,7 @@ def test_engine_with_local_backend():
                  "move_up": {"type": "noul", "noul": 0.3, "confidence": 0.7},
                  "menu_open": {"type": "noul", "noul": 0.1, "confidence": 0.9}}
             return {"answers": a, "usage": {"input_tokens": 100}}
-    import plugin.jev.laya_backend as lb2
+    import jev_game_plugin.jev.laya_backend as lb2
     backend = LayaBackend(model_id="fake2")
     backend._agent = FakeLayaAgent2()
     adapter = FakeAdapter()
@@ -383,54 +384,6 @@ def test_engine_with_local_backend():
         await eng.stop()
     asyncio.run(run())
     check("local backend drives engine", any(s.get("action") == "confirm" for s in adapter.steps), str(adapter.steps[:3]))
-
-
-def test_autoinstall():
-    print("== autoinstall (fake installer/downloader) ==")
-    called = {"pip": 0, "dl": 0}
-
-    def fake_pip():
-        called["pip"] += 1
-        return True, "installed"
-
-    def fake_dl(model_id, subfolder, mirror):
-        called["dl"] += 1
-        return True, "/cache/laya"
-
-    async def run():
-        inst = LayaAutoInstaller(
-            enabled=True, model_id="m", subfolder="multilingual",
-            pip_installer=fake_pip, downloader=fake_dl,
-        )
-        inst.start()
-        # give the background task a moment
-        for _ in range(20):
-            await asyncio.sleep(0.02)
-            if inst.status.get("state") == "ready":
-                break
-        await inst.stop()
-        return inst, called
-
-    inst, called = asyncio.run(run())
-    check("autoinstall reaches ready", inst.status.get("state") == "ready", inst.status.get("msg"))
-    check("pip installer called", called["pip"] >= 1, str(called))
-    check("downloader called", called["dl"] >= 1, str(called))
-    check("summary has steps", len(inst.summary().get("steps", [])) >= 2, str(inst.summary()))
-
-
-def test_autoinstall_disabled():
-    print("== autoinstall disabled ==")
-    called = {"pip": 0, "dl": 0}
-    def fake_pip(): called["pip"] += 1; return True, "x"
-    def fake_dl(*a): called["dl"] += 1; return True, "y"
-    async def run():
-        inst = LayaAutoInstaller(enabled=False, pip_installer=fake_pip, downloader=fake_dl)
-        inst.start()
-        await asyncio.sleep(0.03)
-        await inst.stop()
-        return called
-    called = asyncio.run(run())
-    check("disabled -> no work", called["pip"] == 0 and called["dl"] == 0, str(called))
 
 
 def test_engine_backend_resolver():
@@ -470,7 +423,7 @@ def test_strategy_advisory():
         def ask_latest(self): return None
 
     adapter = FakeAdapter()
-    adapter.state_override = {"stage": "dueling", "game": {"engine": "fake", "my_lp": 8000, "op_lp": 8000}}
+    adapter.state_override = {"stage": "dueling", "game": {"engine": "fake", "my_lp": 8000, "op_lp": 8000, "turn": 1, "legal_actions": [{"action": "pass"}]}}
     gate = DecisionGate()
 
     def mk_engine(client, stages, threshold=0.6, ask_jev=True, advisory_on=True):
@@ -518,7 +471,7 @@ def test_stop_keywords():
     print("== stop keywords + whitelist ==")
     # Simulate the stop_keywords hook logic directly (no KiraAI framework).
     # We test the matching logic: keyword match + whitelist check + engine stop.
-    from plugin.session_mgr import SessionBindings
+    from jev_game_plugin.session_mgr import SessionBindings
 
     class FakeEvent:
         def __init__(self, text, sender_id, sid):
@@ -615,9 +568,9 @@ def test_stop_keywords():
 
 def test_preinput_chain():
     print("== pre-input action chain ==")
-    from plugin.jev.gate import DecisionGate
-    from plugin.jev.client import JevClient
-    from plugin.engine import DecisionEngine
+    from jev_game_plugin.jev.gate import DecisionGate
+    from jev_game_plugin.jev.client import JevClient
+    from jev_game_plugin.engine import DecisionEngine
 
     class ChainYgoAdapter:
         name = "ygo_engine"
@@ -782,8 +735,6 @@ if __name__ == "__main__":
     test_ygo_scenario()
     test_laya_backend()
     test_engine_with_local_backend()
-    test_autoinstall()
-    test_autoinstall_disabled()
     test_engine_backend_resolver()
     test_strategy_advisory()
     test_stop_keywords()

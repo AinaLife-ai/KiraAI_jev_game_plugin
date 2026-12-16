@@ -8,6 +8,7 @@ Skips cleanly when the directory is absent.
 Run: python3 tests/ygo_installer_test.py
 """
 from __future__ import annotations
+import _bootstrap  # noqa: E402,F401
 
 import asyncio
 import os
@@ -21,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import kira_stubs  # noqa: E402
 kira_stubs.install()
 
-from plugin.main import KiraGameAgentPlugin  # noqa: E402
+from jev_game_plugin.main import KiraGameAgentPlugin  # noqa: E402
 
 PASS = 0
 FAIL = 0

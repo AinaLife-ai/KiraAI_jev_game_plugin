@@ -10,6 +10,7 @@ Verifies the auto loop plays properly when a backend IS present:
 Run: python3 tests/ygo_auto_test.py
 """
 from __future__ import annotations
+import _bootstrap  # noqa: E402,F401
 
 import asyncio
 import os
@@ -25,9 +26,9 @@ kira_stubs.install()
 
 import mock_ygo_bridge as mock  # noqa: E402
 
-from plugin.bridge.adapters.ygo_engine import YgoEngineAdapter  # noqa: E402
-from plugin.engine import DecisionEngine  # noqa: E402
-from plugin.jev.gate import DecisionGate  # noqa: E402
+from jev_game_plugin.bridge.adapters.ygo_engine import YgoEngineAdapter  # noqa: E402
+from jev_game_plugin.engine import DecisionEngine  # noqa: E402
+from jev_game_plugin.jev.gate import DecisionGate  # noqa: E402
 
 PASS = 0
 FAIL = 0
