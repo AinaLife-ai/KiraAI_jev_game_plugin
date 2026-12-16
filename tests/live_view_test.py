@@ -182,6 +182,44 @@ async def test_mgba_live():
             elems = ctx.sent[-1][1].elements
             check("gba screenshot is bare image (no caption text)",
                   len(elems) == 1 and type(elems[0]).__name__ == "Image", elems)
+        # ---- real-ROM savestate: menu detection + turn/step frames ----
+        state_src = os.environ.get("JEV_TEST_STATE", "/tmp/emerald_states/state_0.ss1")
+        if os.path.exists(state_src):
+            import shutil
+            sd = eng.adapter._state_dir
+            os.makedirs(sd, exist_ok=True)
+            shutil.copy(state_src, os.path.join(sd, "state_0.ss1"))
+            loaded = await asyncio.to_thread(eng.adapter.load_state, 0)
+            check("savestate loaded", loaded)
+            await asyncio.sleep(0.4)
+            s0 = await asyncio.to_thread(eng.adapter.get_state)
+            check("savestate is overworld house", "Brendans House" in str(s0.get("world", {}).get("map", "")),
+                  s0.get("world", {}).get("map"))
+            check("menu closed initially", s0.get("menu") is None, s0.get("menu"))
+            await asyncio.to_thread(eng.adapter.act, [{"action": "menu", "frames": 8}])
+            await asyncio.sleep(0.4)
+            s1 = await asyncio.to_thread(eng.adapter.get_state)
+            check("menu open detected (pixel probe)",
+                  isinstance(s1.get("menu"), dict) and s1["menu"].get("open") is True, s1.get("menu"))
+            await asyncio.to_thread(eng.adapter.act, [{"action": "cancel", "frames": 8}])
+            await asyncio.sleep(0.4)
+            s2 = await asyncio.to_thread(eng.adapter.get_state)
+            check("menu closed after cancel", s2.get("menu") is None, s2.get("menu"))
+            # direction default: 16 frames turns + walks one tile in one press
+            cell0 = tuple(s2["player"]["cell"])
+            out = await plugin.game_command(event, action="move_left")
+            s3 = await asyncio.to_thread(eng.adapter.get_state)
+            check("game_command direction default 16f walks one tile",
+                  tuple(s3["player"]["cell"]) != cell0 and "已执行 move_left（16 帧）" in out, out[:200])
+            check("game_command returns settled state summary", "当前状态" in out, out[:200])
+            # 8 frames only turns when facing the opposite direction
+            c4 = tuple(s3["player"]["cell"])
+            await asyncio.to_thread(eng.adapter.act, [{"action": "move_right", "frames": 8}])
+            await asyncio.sleep(0.35)
+            s5 = await asyncio.to_thread(eng.adapter.get_state)
+            check("8f direction press only turns when facing away",
+                  tuple(s5["player"]["cell"]) == c4 and s5["player"]["facing"] == "east",
+                  f"{s5['player'].get('cell')} {s5['player'].get('facing')}")
     finally:
         await asyncio.to_thread(eng.adapter.stop)
 

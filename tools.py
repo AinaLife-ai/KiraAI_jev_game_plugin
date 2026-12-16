@@ -113,6 +113,7 @@ class GameYgoDuel(BaseTool):
     description = (
         "游戏王对局（主 LLM 直接打）：op=state 看局面/合法选项；op=act option=编号 执行一项（多选 option=0,1）；"
         "op=chain options=编号序列 连续执行（局面变化即停）；op=log 公开日志/聊天。对手回合响应窗口同样用 act 选连锁或跳过。"
+        "同一回合可连续 op=act 或 op=chain 一次连打（act/chain 返回新状态+新选项，不必等下一次提醒）。"
     )
     parameters = {
         "type": "object",

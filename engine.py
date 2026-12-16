@@ -16,6 +16,8 @@ Never blocks on Jev: async double-buffer, baseline fallback, intent TTL.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 import time
 from typing import Any, Callable, Optional
@@ -87,6 +89,14 @@ class DecisionEngine:
         self._backend_checked_at = 0.0
         self._last_input_fingerprint = ""
         self._last_input_prompt_at = 0.0
+        # Stability window (manual mode, non-YGO): a fingerprint must hold
+        # steady for this long before it counts as a real decision point.
+        # This filters out dialog typing / HP-bar animation / step transitions.
+        self.manual_stable_window = 0.5
+        self._stable_fp = ""
+        self._stable_since = 0.0
+        self._last_stable_at = 0.0
+        self._last_input_reason = ""
         self._room_fingerprint = None
         self._strategy_round_counter = 0
         self._last_round_key = None
@@ -300,6 +310,10 @@ class DecisionEngine:
         self._room_fingerprint = None
         self._last_input_fingerprint = ""
         self._last_input_prompt_at = 0.0
+        self._stable_fp = ""
+        self._stable_since = 0.0
+        self._last_stable_at = 0.0
+        self._last_input_reason = ""
         if old is not None:
             try:
                 old.stop()
@@ -408,58 +422,127 @@ class DecisionEngine:
             return bool(options_map(g))
         return True
 
+    # Option fields that carry *semantic* meaning for a YGO decision. Option
+    # ids (#0/#1/…) are deliberately excluded: the same options may be
+    # renumbered after an unrelated update.
+    _YGO_OPTION_FIELDS = (
+        "action", "card", "position", "phase", "target",
+        "desc", "answer", "value", "sum_value", "index",
+    )
+
     def _input_fingerprint(self, snapshot: dict) -> str:
+        """Compact fingerprint of a state that *needs a decision*.
+
+        Only decision-relevant facts are included, so cosmetic/economic
+        changes (money, badges, full party details, LP-only changes) do not
+        wake the main LLM. Dialog text is hashed; transient animation frames
+        are filtered separately by the stability window.
+        """
         if not isinstance(snapshot, dict):
             return ""
         if self.game == "ygo_engine":
             g = snapshot.get("game") or {}
             opts = options_map(g)
-            sig = ";".join(
-                f"{a.get('action', '')}:{a.get('card', '')}:{a.get('phase', '')}:{a.get('target', '')}"
+
+            def _fp_val(v: Any) -> str:
+                if isinstance(v, (dict, list)):
+                    return json.dumps(v, sort_keys=True, ensure_ascii=False)
+                return str(v)
+
+            rows = sorted(
+                "|".join(_fp_val(a.get(k, "")) for k in self._YGO_OPTION_FIELDS)
                 for a in opts.values()
             )
+            sig = hashlib.sha1(";".join(rows).encode("utf-8", "ignore")).hexdigest()[:16]
             return (
                 f"{g.get('turn')}|{g.get('phase')}|{len(opts)}|{sig}|"
-                f"{g.get('my_lp')}|{g.get('op_lp')}|{bool(g.get('response_window'))}"
+                f"{int(bool(g.get('response_window')))}"
             )
-        p = snapshot.get("player") or {}
-        w = snapshot.get("world") or {}
-        g = snapshot.get("game") or {}
-        g2 = {k: v for k, v in g.items() if k not in ("frame", "time", "fps", "adventure_log")} if isinstance(g, dict) else {}
-        party = []
-        if isinstance(p, dict):
-            for mon in (p.get("party") or [])[:6]:
-                if isinstance(mon, dict):
-                    party.append((mon.get("species"), mon.get("level"), mon.get("hp"), mon.get("max_hp"), mon.get("status")))
-        battle = snapshot.get("battle") or {}
-        if isinstance(battle, dict) and battle.get("active"):
+        p = snapshot.get("player") if isinstance(snapshot.get("player"), dict) else {}
+        w = snapshot.get("world") if isinstance(snapshot.get("world"), dict) else {}
+        battle = snapshot.get("battle") if isinstance(snapshot.get("battle"), dict) else {}
+        battle_active = bool(snapshot.get("battle_active")) or bool(battle.get("active"))
+        if battle_active and battle:
             me = battle.get("player") or {}
             en = battle.get("enemy") or {}
             battle_key = (
                 me.get("species"), me.get("hp"), me.get("max_hp"), me.get("status"),
                 en.get("species"), en.get("hp"), en.get("max_hp"), en.get("status"),
+                battle.get("move_cursor", 0), bool(battle.get("is_trainer")),
             )
         else:
             battle_key = None
+        # Lead monster only: enough to notice a swap/faint/status change
+        # without waking on every party-wide bookkeeping change.
+        party = []
+        for mon in (p.get("party") or [])[:1]:
+            if isinstance(mon, dict):
+                party.append((mon.get("species"), mon.get("hp"), mon.get("status")))
+        dialog = str(snapshot.get("dialog") or "")
+        dialog_key = hashlib.sha1(dialog.encode("utf-8", "ignore")).hexdigest()[:12] if dialog else ""
+        menu = snapshot.get("menu")
+        if isinstance(menu, dict) and menu:
+            menu_key = (bool(menu.get("open", True)), menu.get("cursor"),
+                        menu.get("max"), menu.get("move_index"))
+        else:
+            menu_key = None
+        party_count = p.get("party_count")
+        if party_count is None:
+            party_count = len(p.get("party") or [])
         return "|".join(str(x) for x in (
-            snapshot.get("stage"), snapshot.get("dialog"), snapshot.get("dialog_active"),
-            snapshot.get("battle_active"), snapshot.get("menu"), battle_key,
-            p.get("cell") if isinstance(p, dict) else None,
-            p.get("facing") if isinstance(p, dict) else None,
-            p.get("badges") if isinstance(p, dict) else None,
-            p.get("money") if isinstance(p, dict) else None,
-            party, w.get("map_id") if isinstance(w, dict) else None,
-            repr(g2)[:400],
+            snapshot.get("stage"),
+            bool(snapshot.get("dialog_active")), dialog_key,
+            battle_active, battle_key,
+            menu_key,
+            p.get("cell"), p.get("facing"),
+            w.get("map_id"), party_count, party,
         ))
+
+    def note_seen(self, snapshot: dict) -> None:
+        """Record that the main LLM has just seen this state (tool result).
+
+        Without this the loop would wake the LLM again ~3s later for a state
+        it already acted on / looked at, costing an extra LLM turn. The 30s
+        same-state repeat timer is also restarted from "last seen".
+        """
+        if not isinstance(snapshot, dict) or not snapshot:
+            return
+        try:
+            fp = self._input_fingerprint(snapshot)
+        except Exception as e:  # noqa: BLE001
+            log.warning("note_seen fingerprint failed: %s", e)
+            return
+        if not fp:
+            return
+        now = time.monotonic()
+        self._last_input_fingerprint = fp
+        self._last_input_prompt_at = now
+        self._stable_fp = fp
+        self._stable_since = now
+        self._last_stable_at = now
+
+    def input_status(self) -> dict:
+        """Snapshot of the manual-mode wake state for diagnostics."""
+        now = time.monotonic()
+        return {
+            "fingerprint": self._last_input_fingerprint,
+            "last_prompt_age": (round(now - self._last_input_prompt_at, 1)
+                                if self._last_input_prompt_at else None),
+            "last_stable_age": (round(now - self._last_stable_at, 1)
+                                if self._last_stable_at else None),
+            "stable_for": (round(now - self._stable_since, 2) if self._stable_fp else 0.0),
+            "last_reason": self._last_input_reason,
+        }
 
     def _maybe_request_input(self, snapshot: dict) -> None:
         """Manual/LLM-driven mode: tell the main LLM its input is needed.
 
         YGO: notify immediately when the decision fingerprint changes; repeat
         the same fingerprint at most every 30s.
-        Other games: notify when the state fingerprint changes, throttled by
-        ``manual_prompt_interval`` so the bot can keep playing step by step
-        without a 45s dead floor.
+        Other games: wait until the fingerprint is stable for
+        ``manual_stable_window`` (filters dialog typing / animations), then
+        notify on change (throttled by ``manual_prompt_interval``) or repeat
+        the same state every 30s.
         """
         now = time.monotonic()
         if self.game == "ygo_engine":
@@ -475,12 +558,14 @@ class DecisionEngine:
                 return
             self._last_input_fingerprint = fingerprint
             self._last_input_prompt_at = now
+            self._last_input_reason = "changed" if changed else "repeat30s"
             if self.on_event:
                 reason = ("对手动作等待你响应（连锁或跳过）" if g.get("response_window")
                           else "我方回合" if g.get("is_my_turn") else "轮到你决策")
                 self.on_event("need_input", {
                     "options": len(opts), "reason": reason,
                     "fingerprint": fingerprint, "game": self.game,
+                    "wake_reason": self._last_input_reason,
                 })
             return
         interval = self.manual_prompt_interval
@@ -489,6 +574,16 @@ class DecisionEngine:
         fingerprint = self._input_fingerprint(snapshot)
         if not fingerprint:
             return
+        # Stability window: a transient frame (typing text, HP animation,
+        # step transition) changes the fingerprint every poll — never count
+        # it as a decision point until it has held still for a moment.
+        if fingerprint != self._stable_fp:
+            self._stable_fp = fingerprint
+            self._stable_since = now
+            return
+        if now - self._stable_since < self.manual_stable_window:
+            return
+        self._last_stable_at = now
         changed = fingerprint != self._last_input_fingerprint
         if changed and now - self._last_input_prompt_at < interval:
             return
@@ -496,10 +591,11 @@ class DecisionEngine:
             return
         self._last_input_fingerprint = fingerprint
         self._last_input_prompt_at = now
+        self._last_input_reason = "changed" if changed else "repeat30s"
         if self.on_event:
             self.on_event("need_input", {
                 "options": 0, "reason": "轮到你操作", "fingerprint": fingerprint,
-                "game": self.game,
+                "game": self.game, "wake_reason": self._last_input_reason,
             })
 
     def _poll_delay(self) -> float:
@@ -916,5 +1012,6 @@ class DecisionEngine:
             "goal": self.goal,
             "last_action": self._last_action,
             "recent_decisions": self.recent_decisions[-10:],
-            "jev_stats": self.client.stats,
+            "jev_stats": self.client.stats if self.client is not None else {},
+            "input": self.input_status(),
         }

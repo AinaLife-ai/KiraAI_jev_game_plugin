@@ -244,8 +244,18 @@ async def main() -> int:
               all(e["kind"] != "action" for e in plugin._events[len(events_before):]))
         check("manual loop does not play by itself", len(room.log) == log_len, str(room.log[-3:]))
         check("snapshot cache kept fresh", bool(adapter().cached_snapshot))
-        check("input request event emitted", any(e["kind"] == "need_input" for e in plugin._events),
-              str([e["kind"] for e in plugin._events][-6:]))
+        # The LLM just saw the board in its last tool result -> the loop must
+        # NOT wake it again for the same state (seen marker).
+        check("state already seen does not re-wake", not any(
+            e["kind"] == "need_input" for e in plugin._events[len(events_before):]),
+            str([e["kind"] for e in plugin._events][-6:]))
+        # A change that did NOT come from a tool call (opponent / server)
+        # must still wake the LLM promptly.
+        room.phase = "main2"
+        await asyncio.sleep(1.2)
+        check("external state change wakes the LLM", any(
+            e["kind"] == "need_input" for e in plugin._events[len(events_before):]),
+            str([e["kind"] for e in plugin._events][-6:]))
         check("engine is in manual mode", plugin._default_engine(event.sid, "ygo_engine").auto_decision is False)
         check("no jev key configured", plugin.client.has_key is False)
 

@@ -104,6 +104,13 @@ def _stage_after(eng, snapshot: dict) -> None:
 
 
 def _brief_state(eng, snap: dict, full: bool = False) -> str:
+    # Every time the LLM receives a rendered state it has "seen" that state:
+    # mark it so the manual loop does not wake it again for the same board.
+    if eng is not None:
+        try:
+            eng.note_seen(snap)
+        except Exception:  # noqa: BLE001
+            pass
     return format_duel_state(
         snap,
         stage=eng.stage() if eng is not None else "",

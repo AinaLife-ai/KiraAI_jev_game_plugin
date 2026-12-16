@@ -751,6 +751,10 @@ class MgbaSocketAdapter:
         dialog = btxt if (battle_active and btxt) else (sbattle or btxt)
         dopen = self._cmd("DIALOG_OPEN")
         dialog_active = bool(dopen.get("open")) if isinstance(dopen, dict) and dopen.get("ok") else bool(dialog)
+        mopen = self._cmd("MENU_OPEN")
+        menu_open = bool(mopen.get("open")) if isinstance(mopen, dict) and mopen.get("ok") else False
+        if battle_active:
+            menu_open = False
         snap = {
             "stage": "battle" if battle_active else "overworld",
             "player": {
@@ -781,6 +785,7 @@ class MgbaSocketAdapter:
             "dialog_active": dialog_active,
             "battle_active": battle_active,
             "battle": battle,
+            "menu": {"open": True} if menu_open else None,
             "entities": near,
             "game": {"engine": "mgba", "version": self.game_version},
         }

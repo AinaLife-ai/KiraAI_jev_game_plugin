@@ -12,6 +12,7 @@
  *   FRAME                      -> {"ok":true,"frame":N,"width":W,"height":H,"rgb":"<base64>"}
  *   SCREENSHOT <path>          -> {"ok":true}   (writes binary PPM P6)
  *   DIALOG_OPEN                -> {"ok":true,"open":bool}
+ *   MENU_OPEN                  -> {"ok":true,"open":bool}  (start menu, pixel probe)
  *   SAVE_STATE <slot>          -> {"ok":true}
  *   LOAD_STATE <slot>          -> {"ok":true}
  *   RESET                      -> {"ok":true}
@@ -258,6 +259,26 @@ static void handleLine(char* line, char* resp, size_t rsz) {
         }
         pthread_mutex_unlock(&gMutex);
         bool open = total > 0 && white * 100 > total * 45;
+        snprintf(resp, rsz, "{\"ok\":true,\"open\":%s}", open ? "true" : "false");
+        return;
+    }
+    if (!strcasecmp(cmd, "MENU_OPEN")) {
+        /* Gen 3 start menu: white panel at the top-right of the screen
+         * (approx x=168..232, y=6..100 on the 240x160 GBA frame). */
+        int white = 0, total = 0;
+        pthread_mutex_lock(&gMutex);
+        if (gVideo) {
+            for (unsigned y = 6; y < 100 && y < gHeight; y += 2) {
+                for (unsigned x = 168; x < 232 && x < gWidth; x += 2) {
+                    uint32_t c = (uint32_t)gVideo[y * gWidth + x];
+                    int r = (int)(c & 0xFF), g = (int)((c >> 8) & 0xFF), b = (int)((c >> 16) & 0xFF);
+                    total++;
+                    if (r > 210 && g > 210 && b > 200) white++;
+                }
+            }
+        }
+        pthread_mutex_unlock(&gMutex);
+        bool open = total > 0 && white * 100 > total * 50;
         snprintf(resp, rsz, "{\"ok\":true,\"open\":%s}", open ? "true" : "false");
         return;
     }

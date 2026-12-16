@@ -641,15 +641,29 @@ class KiraGameAgentPlugin(BasePlugin):
                 except Exception:  # noqa: BLE001
                     summary = ""
             if game == "ygo_engine":
+                opt_text = ""
+                if eng is not None and snap:
+                    try:
+                        from .ygo_ops import describe_option, options_map
+                        opts = options_map(snap.get("game") or {})
+                        lines = [describe_option(str(oid), a, with_effect=False)
+                                 for oid, a in list(opts.items())[:10]]
+                        if lines:
+                            more = f" …共{len(opts)}项" if len(opts) > len(lines) else ""
+                            opt_text = "\n合法选项：" + "；".join(lines) + more
+                    except Exception:  # noqa: BLE001
+                        opt_text = ""
                 return (f"🎮 游戏王轮到你决策：{payload.get('reason', '轮到你')}，"
-                        f"当前 {payload.get('options', '?')} 个合法选项。{summary}\n"
-                        "用 game_ygo_duel op=state 看完整合法选项（可加 screenshot=true 发当前画面），"
-                        "op=act option=编号 执行，op=chain options=编号1,编号2 可连打。")
+                        f"当前 {payload.get('options', '?')} 个合法选项。{summary}{opt_text}\n"
+                        "可直接 op=act option=编号 执行；同一回合可连续 op=act，或 op=chain options=编号1,编号2 连打"
+                        "（op=act 返回新状态+新选项，不必等下一次提醒）。"
+                        "完整详情用 op=state（可加 screenshot=true 发当前画面）。")
             label = "宝可梦 绿宝石" if game == "mgba_http" else (
                 "宝可梦" if game == "pokemon_pyboy" else (game or "游戏"))
             return (f"🎮 {label} 需要你的操作。{summary}\n"
                     "用 game_inspect(scope=state) 查看完整状态（可加 screenshot=true 发当前画面），"
-                    "game_direct(kind=command, action=...) 执行动作，或 game_chain 连招。")
+                    "game_direct(kind=command, action=...) 或 game_command 执行动作（返回最新状态，可连续操作），"
+                    "或 game_chain 连招。")
         if kind == "action":
             if payload.get("ok") is False:
                 game = str(payload.get("game") or "")
@@ -1006,12 +1020,15 @@ class KiraGameAgentPlugin(BasePlugin):
             if not snap or not snap.get("game"):
                 return ("YGO 尚未进入对局。完整流程：game_ygo op=decks → host/join → ready → start；"
                         "对局内用 game_ygo_duel op=state/act。")
+            if eng is not None:
+                eng.note_seen(snap)
             from .ygo_ops import format_duel_state
             return format_duel_state(snap, stage=eng.stage(), goal=eng.goal,
                                      max_options=30, with_effects=True, effect_limit=90)
         snap = await asyncio.to_thread(eng.adapter.get_state)
         if not snap:
             return "暂时拿不到游戏状态（桥可能未连接/模拟器未运行）。"
+        eng.note_seen(snap)
         parts = [
             f"游戏: {eng.game}",
             f"运行: {'是' if eng.running else '否'}",
@@ -1088,7 +1105,10 @@ class KiraGameAgentPlugin(BasePlugin):
             parts.append("战斗: 进行中")
         menu = snap.get("menu")
         if isinstance(menu, dict) and menu:
-            parts.append("菜单: " + json.dumps(menu, ensure_ascii=False))
+            if menu.get("open") and menu.get("cursor") is None and menu.get("move_index") is None:
+                parts.append("菜单: 开（START 菜单）")
+            else:
+                parts.append("菜单: " + json.dumps(menu, ensure_ascii=False))
         dialog = (snap.get("dialog") or "").strip()
         if dialog and (snap.get("dialog_active") or snap.get("battle_active")):
             parts.append(f"当前文本: {dialog[:350]}")
@@ -1112,29 +1132,90 @@ class KiraGameAgentPlugin(BasePlugin):
 
     @register.tool(
         name="game_command",
-        description="手动执行一个游戏操作原语（confirm/cancel/menu/move_up/move_down/move_left/move_right/wait 或游戏特有动作）。想直接改操作时调用。",
+        description="手动执行一个游戏操作原语（confirm/cancel/menu/move_up/move_down/move_left/move_right/wait 或游戏特有动作）。想直接改操作时调用；执行后返回新状态摘要，可在同一回合继续操作。",
         params={
             "type": "object",
             "properties": {
                 "action": {"type": "string", "description": "要执行的动作"},
-                "frames": {"type": "integer", "description": "按住帧数（默认 8）"},
+                "frames": {"type": "integer", "description": "按住帧数（不传则方向键 16、其它 8）"},
                 "game": {"type": "string", "description": "可选：游戏标识，不传用本会话默认引擎"},
             },
             "required": ["action"],
         },
     )
-    async def game_command(self, event: KiraMessageBatchEvent, action: str, frames: int = 8, game: str = "") -> str:
+    async def game_command(self, event: KiraMessageBatchEvent, action: str, frames: int = 0, game: str = "") -> str:
         eng = self._default_engine(event.sid, game)
         if eng is None or eng.adapter is None:
             return "本会话没有运行中的游戏。"
         if eng.game == "ygo_engine":
             return await self._ygo_duel_op(event, "act", option=action, action=action)
-        ok = await asyncio.to_thread(eng.adapter.act, [{"action": action, "frames": int(frames or 8)}])
+        use_frames = int(frames or self._default_frames(action))
+        ok = await asyncio.to_thread(eng.adapter.act, [{"action": action, "frames": use_frames}])
         if ok:
-            eng.record_manual(f"{action}x{frames}")
+            eng.record_manual(f"{action}x{use_frames}")
             eng.wake()
-            return f"已执行 {action}（{frames} 帧）"
-        return f"执行 {action} 失败"
+        snap = await self._settle_state(eng)
+        if snap:
+            eng.note_seen(snap)
+            summary = self._compact_summary(eng, snap)
+            if ok:
+                return f"已执行 {action}（{use_frames} 帧）。当前状态：{summary}"
+            return f"执行 {action} 失败。当前状态：{summary}"
+        return f"已执行 {action}（{use_frames} 帧）" if ok else f"执行 {action} 失败"
+
+    @staticmethod
+    def _default_frames(action: str) -> int:
+        """Gen3: a direction press may first turn (4-8 frames) and then walk
+        one tile (~16 frames), so direction keys get a longer default hold
+        than confirm/cancel (8 frames)."""
+        return 16 if str(action) in ("move_up", "move_down", "move_left", "move_right") else 8
+
+    async def _settle_state(self, eng, timeout: float = 1.5, quiet: float = 0.2):
+        """Poll the adapter until the input fingerprint stops changing.
+
+        Dialog text prints character by character and HP bars animate; reading
+        the state immediately after an action would return a transient frame
+        that differs from what the engine later sees as "stable" (causing a
+        spurious extra wake). Waiting for the fingerprint to hold still also
+        gives the main LLM a complete, useful state summary in the tool
+        result. Only the Pokémon adapters have such transient frames; other
+        games just return one fresh snapshot.
+        """
+        if getattr(eng, "game", "") not in ("mgba_http", "pokemon_pyboy"):
+            try:
+                return await asyncio.to_thread(eng.adapter.get_state) or None
+            except Exception:  # noqa: BLE001
+                return None
+        deadline = time.monotonic() + max(0.05, timeout)
+        prev = ""
+        same_since = 0.0
+        snap = None
+        none_count = 0
+        while True:
+            try:
+                snap = await asyncio.to_thread(eng.adapter.get_state) or None
+            except Exception:  # noqa: BLE001
+                snap = None
+            now = time.monotonic()
+            if snap:
+                none_count = 0
+                try:
+                    fp = eng._input_fingerprint(snap)
+                except Exception:  # noqa: BLE001
+                    fp = ""
+                if fp and fp == prev:
+                    if now - same_since >= quiet:
+                        return snap
+                else:
+                    prev = fp
+                    same_since = now
+            else:
+                none_count += 1
+                if none_count >= 3:
+                    return None
+            if now >= deadline:
+                return snap
+            await asyncio.sleep(0.06)
 
     @register.tool(
         name="game_set_goal",
@@ -1296,6 +1377,14 @@ class KiraGameAgentPlugin(BasePlugin):
                 f"错误: {getattr(adapter, 'last_error', '') or '无'}"
             )
             parts.append(f"后端统计: {json.dumps(s['jev_stats'], ensure_ascii=False)}")
+            inp = s.get("input") or {}
+            age = inp.get("last_prompt_age")
+            parts.append(
+                f"输入提醒: 指纹={inp.get('fingerprint') or '无'}  "
+                f"上次提醒={('%.1fs前' % age) if age is not None else '无'}  "
+                f"稳定保持={inp.get('stable_for', 0)}s  "
+                f"原因={inp.get('last_reason') or '无'}"
+            )
         inst = self.ygo_installer
         parts.append(
             f"YGO 桥: 已安装={inst._run_script_path().exists()} 状态={inst.state} "
@@ -1510,10 +1599,13 @@ class KiraGameAgentPlugin(BasePlugin):
             parts.append("战斗中")
         menu = snap.get("menu")
         if isinstance(menu, dict) and menu:
-            parts.append(f"光标={menu.get('cursor', '?')}/{menu.get('max', '?')} 招式index={menu.get('move_index', '?')}")
+            if menu.get("open") and menu.get("cursor") is None and menu.get("move_index") is None:
+                parts.append("菜单=开")
+            else:
+                parts.append(f"光标={menu.get('cursor', '?')}/{menu.get('max', '?')} 招式index={menu.get('move_index', '?')}")
         dialog = (snap.get("dialog") or "").strip()
         if dialog and (snap.get("dialog_active") or snap.get("battle_active")):
-            parts.append(f"文本=\"{dialog[:80]}\"")
+            parts.append(f"文本=\"{dialog[:120]}\"")
         game = snap.get("game")
         if isinstance(game, dict):
             if game.get("opponent"):
@@ -1591,7 +1683,7 @@ class KiraGameAgentPlugin(BasePlugin):
 
     @register.tool(
         name="game_chain",
-        description="预输入一串游戏动作，按顺序执行。没被打断则一气呵成，被打断则停下汇报现场情况。主 LLM 可用它一次决定多个连续动作（如'召唤→发动效果→进战斗→攻击'）。",
+        description="预输入一串游戏动作，按顺序执行（可一次多步，如 'confirm,move_left,confirm'）。没被打断则一气呵成并返回最新状态摘要，被打断则停下汇报现场情况。主 LLM 可用它一次决定多个连续动作（如'召唤→发动效果→进战斗→攻击'）。",
         params={
             "type": "object",
             "properties": {
@@ -1636,24 +1728,38 @@ class KiraGameAgentPlugin(BasePlugin):
             if last_state is not None and self._chain_interrupted(last_state, snap):
                 # Interrupted — report the live situation so the main LLM can
                 # re-decide from here.
+                if snap:
+                    eng.note_seen(snap)
                 summary = self._compact_summary(eng, snap)
                 return (f"已执行 {len(executed)} 步（{', '.join(executed)}）后被现场变化打断。"
-                        f"当前局面：{summary}\n"
+                        f"当前状态：{summary}\n"
                         f"剩余未执行：{', '.join(s.get('action') for s in chain[len(executed):])}\n"
                         f"请根据现场继续判断。")
-            # Execute this step
+            # Execute this step (per-action default hold frames)
+            step_frames = int(step.get("frames") or self._default_frames(step.get("action", "")))
+            step = {**step, "frames": step_frames}
             ok = await asyncio.to_thread(eng.adapter.act, [step])
             if not ok:
+                settle = await self._settle_state(eng)
+                if settle:
+                    eng.note_seen(settle)
+                    return (f"第 {len(executed)+1} 步（{step.get('action')}）执行失败。"
+                            f"当前状态：{self._compact_summary(eng, settle)}")
                 return f"第 {len(executed)+1} 步（{step.get('action')}）执行失败。"
             executed.append(step.get("action"))
-            eng.record_manual(f"{step.get('action')}x{step.get('frames', 8)}")
+            eng.record_manual(f"{step.get('action')}x{step_frames}")
             eng.wake()
             # Re-baseline AFTER our own move: our own state change must not be
             # mistaken for an opponent interruption on the next step.
-            try:
-                last_state = await asyncio.to_thread(eng.adapter.get_state) or snap
-            except Exception:  # noqa: BLE001
-                last_state = snap
+            settled = await self._settle_state(eng, timeout=0.8, quiet=0.12)
+            last_state = settled or snap
+            if last_state:
+                eng.note_seen(last_state)
+        final_snap = await self._settle_state(eng)
+        if final_snap:
+            eng.note_seen(final_snap)
+            return (f"预输入链全部执行完成（{len(executed)} 步：{', '.join(executed)}）。"
+                    f"当前状态：{self._compact_summary(eng, final_snap)}")
         return f"预输入链全部执行完成（{len(executed)} 步：{', '.join(executed)}）。"
 
     def _chain_interrupted(self, old_state: dict, new_state: dict) -> bool:

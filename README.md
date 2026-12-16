@@ -8,7 +8,7 @@
 - **零 VLM**：状态全部来自模拟器内存 / 真实引擎 / 游戏 mod；代码执行动作。
 - 可选：泰拉瑞亚（TerraBlind HTTP）、通用 HTTP 桥；旧 PyBoy Gen1 适配器仅保留兼容，不再默认启用。
 
-> 版本 1.5.3：**截图/播报统一为纯图片**（`screenshot=true` 工具截图与 `notify_screenshot` 搭车图都只发 Image、不带固定文案，想说什么由 bot 在自己的回复里说；工具描述改为「bot 自己主动玩/和用户互动对战」视角）；**不做插件侧忙闲门控**（KiraAI 自带会话缓冲合并 + 每会话串行锁，见更新日志）。详见文末折叠的「更新日志」。
+> 版本 1.5.4：**无门控节奏优化**——`note_seen` 标记（LLM 在工具结果里看过的状态不再重复唤醒）+ 决策指纹收紧（Pokemon 去掉金钱/徽章/全队明细；YGO 去掉 LP、选项语义签名排序）+ 稳定窗口（对话逐字/HP 动画不抖）+ `game_command`/`game_chain` 返回稳定后的新状态摘要 + YGO 通知直接带合法选项摘要 + 方向键默认 16 帧 + mgba 菜单检测。详见文末折叠的「更新日志」。
 
 ---
 
@@ -53,11 +53,11 @@ Registered 4 hooks ...
   - `game_play(game="mgba_http", goal="...")`（配置页填 `GBA ROM 路径` `.gba`，选 `宝可梦 绿宝石 GBA（mGBA）`；helper 自动启动）
   - `game_inspect(scope="state")` / `game_state`：地图名/坐标/朝向/可走方向/5×5 局部碰撞地图/传送点/附近实体/NPC、队伍(物种/等级/HP/状态/招式/PP)、背包/金钱/徽章、战斗双方/招式/PP/`move_cursor`、**中文对话文本（RAM 字符表直读，无 OCR）**、对话框开关。
   - `game_direct(kind="command", action="confirm|cancel|menu|move_up|move_down|move_left|move_right|wait", game=...)` 或 `game_chain` 连招；战斗文本结束后 confirm 进 FIGHT、方向键选招式再 confirm。
-  - 手动模式下每次状态变化会在 `manual_prompt_interval`（默认 3 秒）后提醒主 LLM 继续操作；可设为 0 关闭。
+  - 手动模式下每次状态变化会在 `manual_prompt_interval`（默认 3 秒）后提醒主 LLM 继续操作；可设为 0 关闭。Pokemon 的决策指纹要求稳定 ≥0.5s 才算新状态（过滤对话逐字/HP 动画），且只含决策相关字段（对话、战斗 HP/状态/光标、菜单、位置/朝向/地图、队伍数量与首发）——金钱/徽章变化不唤醒；主 LLM 在工具结果里看过的状态会被 `note_seen` 标记，不会 3 秒后重复唤醒（30 秒兜底重提醒从「最后看到」起算）。
 - **工具面精简（默认 7 个）**：合并粒度下只保留 5 个通用核心工具 + YGO 双工具；宝可梦不再注入冗余的 `game_pkm_team/use_item`（`game_inspect(scope=state)` 已含队伍/背包，手动输入用 `game_direct`）；泰拉瑞亚合并为单个 `game_tb(action=start|stop)`，且仅在其引擎运行时注入（YGO 因需安装/组卡保持启用即注入）。
 - **缓存友好**：搭车注入是 `persist=False` 的独立 `chat_env` Prompt，不改共享提示词；框架会把动态块搬到最新用户消息旁，系统前缀稳定可缓存。
 - **被拒 / 非法动作如实报错**，不会假装成功。
-- 被打断/房间事件/需要决策会通知到发起会话，唤醒主 LLM 继续（`need_input` 在决策指纹变化时立即触发；相同指纹 30 秒后最多重提醒一次；房间事件按内容去重，不会被同类限流吞掉）。
+- 被打断/房间事件/需要决策会通知到发起会话，唤醒主 LLM 继续（`need_input` 在决策指纹变化时立即触发；相同指纹 30 秒后最多重提醒一次；YGO 通知直接带前 10 个合法选项摘要，可第一轮直接 `op=act`；房间事件按内容去重，不会被同类限流吞掉）。
 
 ## 实时画面与截图（v1.5.0）
 
@@ -175,13 +175,15 @@ guides/                    # 小白指南
 ```bash
 python3 smoke_test.py                     # 引擎/门控/通知/缓存/升级等 77 项
 python3 tests/ygo_ops_test.py             # 选项寻址/状态格式/分区/组卡校验 44 项
-python3 tests/ygo_network_test.py         # 无 Jev 联机全链路（mock 桥，双客户端）63 项
+python3 tests/ygo_network_test.py         # 无 Jev 联机全链路（mock 桥，双客户端）64 项
 python3 tests/ygo_auto_test.py            # 自动模式回归（真桥 mock）14 项
 python3 tests/ygo_multi_test.py           # 自动模式多选/合计组合 5 项
 python3 tests/ygo_pokemon_test.py         # YGO 状态/问题构建 29 项
 python3 tests/pokemon_adapter_test.py     # 旧 Gen1 PyBoy 适配器（legacy）31 项
 python3 tests/mgba_adapter_test.py        # 绿宝石中文 charmap/Gen3 队伍解密/战斗/地图/打断判定 17 项
-python3 tests/live_view_test.py           # 实时画面 API/帧/按键/截图/播报双通道/YGO 棋盘渲染 59 项（GBA 部分需 ROM，可设 JEV_TEST_ROM，缺 ROM 自动跳过）
+python3 tests/live_view_test.py           # 实时画面 API/帧/按键/截图/播报双通道/YGO 棋盘/真 ROM 菜单与步长 67 项（GBA 部分需 ROM，可设 JEV_TEST_ROM，缺 ROM 自动跳过；真 ROM 存档用 JEV_TEST_STATE）
+python3 tests/input_wake_test.py          # 手动模式唤醒逻辑：指纹/稳定窗口/seen/假时钟/工具状态回传/YGO 选项通知 56 项
+KIRAAI_ROOT=/path/to/KiraAI python3 tests/kira_e2e_test.py  # 真 KiraAI 运行时端到端（真实 chat 插件合并 + 真 workflow + 脚本化 LLM + 真插件工具 + mock 桥）23 项
 python3 tests/consistency_check.py        # 前后端 schema/HTML/main 一致性 208 项
 python3 tests/webui_contract_test.py      # WebUI 路由/DOM/JS 语法/安全转义 28 项
 python3 tests/deck_api_test.py            # 组卡保存/查看/选卡/在线导入/禁卡检测/预设清理 61 项
@@ -200,6 +202,19 @@ sh scripts/install_ygo_bridge.sh          # 从零一键安装真实桥并自测
 
 <details>
 <summary>点击展开更新日志（默认折叠）</summary>
+
+### v1.5.4（无门控节奏优化：seen 标记 + 指纹收紧 + 稳定窗口 + 工具回传状态）
+
+- **seen 标记（替代忙闲门控的核心）**：新增 `DecisionEngine.note_seen(snapshot)`；`game_state` / `game_inspect(scope=state)` / `game_command` / `game_chain` / `game_direct(kind=command)` / `game_ygo_duel(op=state|act|chain)` / `game_ygo` 生命周期返回状态时登记「LLM 已见指纹」并重置 30s 兜底计时——LLM 自己动作引起的变化已在工具结果里看过，3s 后不会再补一条 need_input 造成多一轮；状态不变仍按 30s 兜底。
+- **Pokemon 指纹收紧**：去掉 `money` / `badges` / 全队 6 只明细 / `g2` repr；保留 `stage | dialog_active | dialog(hash) | battle_active | battle(species,hp,max_hp,status,move_cursor,is_trainer) | menu(open/cursor) | cell | facing | map_id | party_count | 首发(species,hp,status)`。
+- **稳定窗口**：非 YGO 手动模式指纹需连续 2 次采样（≥0.5s）稳定才算新状态——对话逐字打印、HP 动画、移动过渡帧不触发；发提醒时摘要里的对话文本也是完整的。
+- **YGO 指纹**：去掉 `my_lp/op_lp`（只变 LP 不唤醒）；选项语义签名包含 `action/card/position/phase/target/desc/answer/value/sum_value/index` 并排序（选项重排不算变化）；保留 `opts` 为空不提醒与 0.8s 下限。
+- **工具返回新状态**：`game_command` / `game_chain` / `game_direct(kind=command)` 执行后等状态稳定（Pokemon settle，最多 1.5s）→ 返回 `_compact_summary` + `note_seen`；`game_chain` 每步 settle + `note_seen`，完成/失败/被打断都带当前状态摘要。
+- **YGO need_input 通知带选项摘要**：通知里直接列前 10 个合法选项（`#编号 + 简述`），LLM 可第一轮直接 `op=act option=编号`；`game_ygo_duel` 工具描述补「同一回合可连续 op=act / op=chain 连打（返回新状态+新选项，不必等下一次提醒）」。
+- **方向键默认帧数**：`game_command` 方向键默认 16 帧（真 ROM 实测：换向+走一格；8 帧只转身）、其它 8 帧；`game_chain` 每步同样按动作给默认帧数。
+- **mgba 菜单检测**：helper 新增 `MENU_OPEN` 像素探测（右上角白框，真 ROM 实测开关均正确），快照新增 `menu={"open": true}`；`game_state` / `_compact_summary` / 指纹显示「菜单: 开」。
+- **diag**：`game_inspect(scope=diag)` 输出输入提醒状态（当前指纹、上次提醒时间、稳定保持、原因）；`engine.summary()["input"]` 同步暴露。
+- **测试**：新增 `tests/input_wake_test.py` 56 项（指纹 / 假时钟状态机 / seen / 工具 settle / YGO 选项通知 / diag）；新增 `tests/kira_e2e_test.py` 23 项（**真 KiraAI v3.5.1 运行时** + 真实 DefaultChatPlugin 缓冲合并 + 真 workflow + 脚本化 LLM + 真插件工具 + mock YGO 桥：need_input→state/act→回复、seen 不重复唤醒、外部变化唤醒、notice+用户消息同批合并、运行中 notice 排队不丢）；`live_view_test.py` 67 项（新增真 ROM 存档：菜单检测 / 16 帧走一格 / 8 帧只转身 / `game_command` 返回状态）；`ygo_network_test.py` 64 项（seen 不重复唤醒 + 外部状态变化唤醒）；全量 **818 项通过**。
 
 ### v1.5.3（截图纯图化 + bot 主动玩视角）
 
