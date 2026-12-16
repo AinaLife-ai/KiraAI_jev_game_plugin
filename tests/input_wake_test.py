@@ -195,6 +195,22 @@ def test_fingerprints():
     s = ygo_snapshot(response_window=True)
     check("ygo response_window change detected", ygo._input_fingerprint(s) != fy)
 
+    # malformed snapshots must never raise (adapters can return odd shapes)
+    for i, bad in enumerate((None, {}, {"battle": "oops"}, {"player": "x", "world": 3},
+                             {"battle": {"active": True, "player": "x", "enemy": 5}},
+                             {"player": {"party": "notalist", "party_count": None}},
+                             {"menu": "str"}, {"game": {"options": ["x", 1, None]}})):
+        ok = True
+        try:
+            eng._input_fingerprint(bad)
+            eng.note_seen(bad)
+            ygo._input_fingerprint(bad)
+            ygo.note_seen(bad)
+        except Exception as e:  # noqa: BLE001
+            ok = False
+            print("    malformed:", i, repr(bad), e)
+        check(f"malformed snapshot tolerated #{i}", ok)
+
 
 def test_wake_state_machine():
     print("== wake state machine (fake clock) ==")
@@ -314,6 +330,16 @@ def test_wake_state_machine():
         ft2.advance(2.0)
         yeng._maybe_request_input(ygo_snapshot(is_my_turn=False, options=[]))
         check("ygo empty options never wake", len(yevents) == 3)
+        # RPS / first-hand decisions happen before the duel is active
+        # (is_duel_active == False, stage == readying) -> must still wake.
+        rps = {"game": {
+            "is_duel_active": False, "has_duel": False,
+            "decision": {"kind": "rps", "min": 1, "max": 1},
+            "options": [{"action": "select_option", "desc": "石头", "value": 1},
+                        {"action": "select_option", "desc": "布", "value": 2}],
+        }}
+        yeng._maybe_request_input(rps)
+        check("ygo pre-duel RPS decision wakes", len(yevents) == 4, yevents)
     finally:
         engine_mod.time = real_time
 

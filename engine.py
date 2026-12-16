@@ -463,8 +463,8 @@ class DecisionEngine:
         battle = snapshot.get("battle") if isinstance(snapshot.get("battle"), dict) else {}
         battle_active = bool(snapshot.get("battle_active")) or bool(battle.get("active"))
         if battle_active and battle:
-            me = battle.get("player") or {}
-            en = battle.get("enemy") or {}
+            me = battle.get("player") if isinstance(battle.get("player"), dict) else {}
+            en = battle.get("enemy") if isinstance(battle.get("enemy"), dict) else {}
             battle_key = (
                 me.get("species"), me.get("hp"), me.get("max_hp"), me.get("status"),
                 en.get("species"), en.get("hp"), en.get("max_hp"), en.get("status"),
@@ -548,7 +548,10 @@ class DecisionEngine:
         if self.game == "ygo_engine":
             g = (snapshot.get("game") or {}) if isinstance(snapshot, dict) else {}
             opts = options_map(g)
-            if not opts or g.get("is_duel_active") is False:
+            # Note: RPS / first-hand decisions happen *before* the duel is
+            # active (is_duel_active is False while stage == readying), so
+            # the wake condition is simply "there are legal options".
+            if not opts:
                 return
             fingerprint = self._input_fingerprint(snapshot)
             changed = fingerprint != self._last_input_fingerprint

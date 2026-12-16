@@ -291,7 +291,7 @@ async def main():
             "bot_config": {
                 "agent": {"max_tool_loop": 8, "max_tool_calls_per_turn": 4},
                 "bot": {"min_message_delay": 0, "max_message_delay": 0,
-                        "max_message_interval": 0.12, "max_buffer_messages": 5},
+                        "max_message_interval": 0.25, "max_buffer_messages": 5},
                 "capabilities": {},
             },
         })

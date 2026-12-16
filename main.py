@@ -1025,7 +1025,7 @@ class KiraGameAgentPlugin(BasePlugin):
             from .ygo_ops import format_duel_state
             return format_duel_state(snap, stage=eng.stage(), goal=eng.goal,
                                      max_options=30, with_effects=True, effect_limit=90)
-        snap = await asyncio.to_thread(eng.adapter.get_state)
+        snap = await self._settle_state(eng)
         if not snap:
             return "暂时拿不到游戏状态（桥可能未连接/模拟器未运行）。"
         eng.note_seen(snap)
@@ -1510,12 +1510,14 @@ class KiraGameAgentPlugin(BasePlugin):
         from .ygo_ops import PHASE_ZH, game_of, options_map
         g = game_of(snap)
         stage = eng.stage()
-        room = (snap.get("room") if isinstance(snap, dict) else {}) or {}
-        room_name = (room or {}).get("name") or ""
-        players = ",".join(str(p) for p in ((room or {}).get("players") or []))
+        room = snap.get("room") if isinstance(snap, dict) and isinstance(snap.get("room"), dict) else {}
+        room_name = room.get("name") or ""
+        plist = room.get("players") if isinstance(room.get("players"), list) else []
+        players = ",".join(str(p) for p in plist)
         has_duel = g.get("has_duel")
         if has_duel is None:
             has_duel = bool(g.get("is_duel_active") or "my_lp" in g or "turn" in g)
+        opts = options_map(g)
         if not g or not has_duel or "my_lp" not in g:
             bits = [f"游戏=游戏王 阶段={stage}"]
             if room_name:
@@ -1526,14 +1528,19 @@ class KiraGameAgentPlugin(BasePlugin):
                 bits.append(f"对手={g['opponent']}")
             if room.get("is_host") is not None:
                 bits.append("我方=" + ("房主" if room.get("is_host") else "参与者"))
-            bits.append("尚未进入对局（流程：game_ygo ready→房主 start；对局操作 game_ygo_duel）")
+            if opts:
+                # RPS / first-hand decisions happen before the duel becomes active.
+                dec = g.get("decision") if isinstance(g.get("decision"), dict) else {}
+                kind = dec.get("kind") or "?"
+                bits.append(f"待决策[{kind}] {len(opts)}个合法选项（game_ygo_duel op=act option=编号）")
+            else:
+                bits.append("尚未进入对局（流程：game_ygo ready→房主 start；对局操作 game_ygo_duel）")
             return " ".join(bits)
         parts = [f"游戏=游戏王 阶段={stage}"]
         parts.append(f"LP我{g.get('my_lp', '?')}/敌{g.get('op_lp', '?')}")
         phase = PHASE_ZH.get(str(g.get('phase')), str(g.get('phase', '?')))
         parts.append(f"回合{g.get('turn', '?')} {phase} {'我方行动' if g.get('is_my_turn') else '对手行动'}")
-        parts.append(f"手牌{len(g.get('hand', []))} 场上{len(g.get('field_my', []))}/{len(g.get('field_op', []))}")
-        opts = options_map(g)
+        parts.append(f"手牌{len(g.get('hand') or [])} 场上{len(g.get('field_my') or [])}/{len(g.get('field_op') or [])}")
         if opts:
             parts.append(f"合法选项{len(opts)}个")
         if g.get("response_window"):
@@ -1554,7 +1561,7 @@ class KiraGameAgentPlugin(BasePlugin):
         if isinstance(player, dict):
             bits = []
             cell = player.get("cell")
-            if cell:
+            if isinstance(cell, (list, tuple)) and len(cell) >= 2:
                 bits.append(f"位置{cell[0]},{cell[1]}")
             if player.get("facing"):
                 bits.append(f"朝{player['facing']}")
@@ -1587,9 +1594,10 @@ class KiraGameAgentPlugin(BasePlugin):
                     parts.append("可走=" + ",".join(dirs))
         battle = snap.get("battle")
         if isinstance(battle, dict) and battle.get("active"):
-            me = battle.get("player") or {}
-            en = battle.get("enemy") or {}
-            moves = ",".join(str(m.get("name")) for m in (me.get("moves") or [])[:4])
+            me = battle.get("player") if isinstance(battle.get("player"), dict) else {}
+            en = battle.get("enemy") if isinstance(battle.get("enemy"), dict) else {}
+            moves_list = me.get("moves") if isinstance(me.get("moves"), list) else []
+            moves = ",".join(str(m.get("name")) for m in moves_list[:4] if isinstance(m, dict))
             parts.append(
                 f"战斗 我{me.get('species', '?')} {me.get('hp', '?')}/{me.get('max_hp', '?')} "
                 f"敌{en.get('species', '?')} {en.get('hp', '?')}/{en.get('max_hp', '?')}"
@@ -1603,7 +1611,7 @@ class KiraGameAgentPlugin(BasePlugin):
                 parts.append("菜单=开")
             else:
                 parts.append(f"光标={menu.get('cursor', '?')}/{menu.get('max', '?')} 招式index={menu.get('move_index', '?')}")
-        dialog = (snap.get("dialog") or "").strip()
+        dialog = str(snap.get("dialog") or "").strip()
         if dialog and (snap.get("dialog_active") or snap.get("battle_active")):
             parts.append(f"文本=\"{dialog[:120]}\"")
         game = snap.get("game")
@@ -1617,8 +1625,9 @@ class KiraGameAgentPlugin(BasePlugin):
                 parts.append(f"LP={lp}")
         recent = eng.recent_decisions[-2:]
         if recent:
-            acts = "; ".join(str(d.get("action") or d.get("goal")) for d in recent)
-            parts.append(f"最近=[{acts}]")
+            acts = "; ".join(str(d.get("action") or d.get("goal")) for d in recent if isinstance(d, dict))
+            if acts:
+                parts.append(f"最近=[{acts}]")
         adv = (game.get("adventure_log") if isinstance(game, dict) else None)
         if adv and isinstance(adv, list):
             latest = adv[-1]
@@ -1777,17 +1786,17 @@ class KiraGameAgentPlugin(BasePlugin):
                     or len(g_old.get("field_op", [])) != len(g_new.get("field_op", [])))
         # Generic / Emerald: battle start, map change, or party HP/status change.
         if isinstance(old_state, dict) and isinstance(new_state, dict):
-            ob = bool((old_state.get("battle") or {}).get("active"))
-            nb = bool((new_state.get("battle") or {}).get("active"))
+            ob = bool((old_state.get("battle") if isinstance(old_state.get("battle"), dict) else {}).get("active"))
+            nb = bool((new_state.get("battle") if isinstance(new_state.get("battle"), dict) else {}).get("active"))
             if ob != nb:
                 return True
-            ow = old_state.get("world") or {}
-            nw = new_state.get("world") or {}
+            ow = old_state.get("world") if isinstance(old_state.get("world"), dict) else {}
+            nw = new_state.get("world") if isinstance(new_state.get("world"), dict) else {}
             if isinstance(ow, dict) and isinstance(nw, dict):
                 if (ow.get("map_key"), ow.get("map")) != (nw.get("map_key"), nw.get("map")):
                     return True
-            op = ((old_state.get("player") or {}).get("party") or [])
-            np = ((new_state.get("player") or {}).get("party") or [])
+            op = ((old_state.get("player") if isinstance(old_state.get("player"), dict) else {}).get("party") or [])
+            np = ((new_state.get("player") if isinstance(new_state.get("player"), dict) else {}).get("party") or [])
             sig = lambda xs: [(m.get("species"), m.get("level"), m.get("hp"), m.get("status"))
                               for m in xs if isinstance(m, dict)]
             if sig(op) != sig(np):

@@ -182,7 +182,7 @@ python3 tests/ygo_pokemon_test.py         # YGO 状态/问题构建 29 项
 python3 tests/pokemon_adapter_test.py     # 旧 Gen1 PyBoy 适配器（legacy）31 项
 python3 tests/mgba_adapter_test.py        # 绿宝石中文 charmap/Gen3 队伍解密/战斗/地图/打断判定 17 项
 python3 tests/live_view_test.py           # 实时画面 API/帧/按键/截图/播报双通道/YGO 棋盘/真 ROM 菜单与步长 67 项（GBA 部分需 ROM，可设 JEV_TEST_ROM，缺 ROM 自动跳过；真 ROM 存档用 JEV_TEST_STATE）
-python3 tests/input_wake_test.py          # 手动模式唤醒逻辑：指纹/稳定窗口/seen/假时钟/工具状态回传/YGO 选项通知 56 项
+python3 tests/input_wake_test.py          # 手动模式唤醒逻辑：指纹/稳定窗口/seen/假时钟/工具状态回传/YGO 选项通知/异常快照健壮性 65 项
 KIRAAI_ROOT=/path/to/KiraAI python3 tests/kira_e2e_test.py  # 真 KiraAI 运行时端到端（真实 chat 插件合并 + 真 workflow + 脚本化 LLM + 真插件工具 + mock 桥）23 项
 python3 tests/consistency_check.py        # 前后端 schema/HTML/main 一致性 208 项
 python3 tests/webui_contract_test.py      # WebUI 路由/DOM/JS 语法/安全转义 28 项
@@ -214,7 +214,8 @@ sh scripts/install_ygo_bridge.sh          # 从零一键安装真实桥并自测
 - **方向键默认帧数**：`game_command` 方向键默认 16 帧（真 ROM 实测：换向+走一格；8 帧只转身）、其它 8 帧；`game_chain` 每步同样按动作给默认帧数。
 - **mgba 菜单检测**：helper 新增 `MENU_OPEN` 像素探测（右上角白框，真 ROM 实测开关均正确），快照新增 `menu={"open": true}`；`game_state` / `_compact_summary` / 指纹显示「菜单: 开」。
 - **diag**：`game_inspect(scope=diag)` 输出输入提醒状态（当前指纹、上次提醒时间、稳定保持、原因）；`engine.summary()["input"]` 同步暴露。
-- **测试**：新增 `tests/input_wake_test.py` 56 项（指纹 / 假时钟状态机 / seen / 工具 settle / YGO 选项通知 / diag）；新增 `tests/kira_e2e_test.py` 23 项（**真 KiraAI v3.5.1 运行时** + 真实 DefaultChatPlugin 缓冲合并 + 真 workflow + 脚本化 LLM + 真插件工具 + mock YGO 桥：need_input→state/act→回复、seen 不重复唤醒、外部变化唤醒、notice+用户消息同批合并、运行中 notice 排队不丢）；`live_view_test.py` 67 项（新增真 ROM 存档：菜单检测 / 16 帧走一格 / 8 帧只转身 / `game_command` 返回状态）；`ygo_network_test.py` 64 项（seen 不重复唤醒 + 外部状态变化唤醒）；全量 **818 项通过**。
+- **测试**：新增 `tests/input_wake_test.py` 65 项（指纹 / 假时钟状态机 / seen / 工具 settle / YGO 选项通知 / diag / 异常快照健壮性 / RPS 前置决策唤醒）；新增 `tests/kira_e2e_test.py` 23 项（**真 KiraAI v3.5.1 运行时** + 真实 DefaultChatPlugin 缓冲合并 + 真 workflow + 脚本化 LLM + 真插件工具 + mock YGO 桥：need_input→state/act→回复、seen 不重复唤醒、外部变化唤醒、notice+用户消息同批合并、运行中 notice 排队不丢）；`live_view_test.py` 67 项（新增真 ROM 存档：菜单检测 / 16 帧走一格 / 8 帧只转身 / `game_command` 返回状态）；`ygo_network_test.py` 64 项（seen 不重复唤醒 + 外部状态变化唤醒）；全量 **827 项通过**。
+- **复审加固**：`game_state` 也走 `_settle_state`（避免读到对话逐字打印的中间态导致 seen 指纹对不上）；YGO 唤醒条件去掉 `is_duel_active` 限制（RPS/先后手决策发生在对局激活之前，否则 start 后若 LLM 没在同一回合回答会永久卡住）；`_input_fingerprint` / `_compact_summary` / `_chain_interrupted` / `_ygo_summary_line` 对异常快照类型做了 isinstance 防护；YGO 摘要行在「未激活对局」分支也会显示待决策选项（RPS 等）。
 
 ### v1.5.3（截图纯图化 + bot 主动玩视角）
 
