@@ -16,10 +16,15 @@ from __future__ import annotations
 import io
 import logging
 import os
+import threading
 from functools import lru_cache
 from typing import Any, Optional
 
 log = logging.getLogger("kira_game_agent.shots")
+
+# Pillow/FreeType font objects are shared across threads (live view polls and
+# tool screenshots can overlap). Serialize rendering/encoding; it is cheap.
+_PIL_LOCK = threading.RLock()
 
 FONT_CANDIDATES = [
     # Linux
@@ -119,13 +124,16 @@ def _t(zh: str, en: str) -> str:
 def encode_rgb_png(rgb: bytes, width: int, height: int, scale: int = 2) -> bytes:
     """Encode raw RGB bytes as PNG, nearest-neighbour upscaled by `scale`."""
     from PIL import Image
-    im = Image.frombytes("RGB", (int(width), int(height)), rgb)
-    scale = max(1, int(scale or 1))
-    if scale > 1:
-        im = im.resize((im.width * scale, im.height * scale), Image.NEAREST)
-    buf = io.BytesIO()
-    im.save(buf, format="PNG", optimize=True)
-    return buf.getvalue()
+    with _PIL_LOCK:
+        im = Image.frombytes("RGB", (int(width), int(height)), rgb)
+        scale = max(1, int(scale or 1))
+        if scale > 1:
+            im = im.resize((im.width * scale, im.height * scale), Image.NEAREST)
+        buf = io.BytesIO()
+        # optimize=True is ~3x slower on Pillow; compress_level=3 is a good
+        # latency/size trade-off for 4 fps live frames and chat images.
+        im.save(buf, format="PNG", compress_level=3)
+        return buf.getvalue()
 
 
 def frame_to_png(frame: dict, scale: int = 2) -> Optional[bytes]:
@@ -134,7 +142,8 @@ def frame_to_png(frame: dict, scale: int = 2) -> Optional[bytes]:
     rgb = frame.get("rgb")
     w = int(frame.get("width") or 0)
     h = int(frame.get("height") or 0)
-    if not isinstance(rgb, (bytes, bytearray)) or w <= 0 or h <= 0 or len(rgb) < w * h * 3:
+    if (not isinstance(rgb, (bytes, bytearray)) or w <= 0 or h <= 0 or w > 1024 or h > 1024
+            or len(rgb) < w * h * 3):
         return None
     try:
         return encode_rgb_png(bytes(rgb[: w * h * 3]), w, h, scale)
@@ -204,7 +213,7 @@ def _card_type(card: dict) -> str:
     if t in ("monster", "spell", "trap"):
         return t
     name = str(card.get("name") or "")
-    if card.get("atk") or card.get("def") or card.get("level"):
+    if any(card.get(k) is not None for k in ("atk", "def", "level", "rank", "link_rating")):
         return "monster"
     if "魔" in name or "spell" in name.lower():
         return "spell"
@@ -216,7 +225,11 @@ def _card_type(card: dict) -> str:
 def _pos_short(pos: str) -> str:
     p = str(pos or "").lower()
     if "face-down" in p or p == "set":
-        return _t("里", "Set")
+        if "def" in p:
+            return _t("里侧守备", "Set DEF")
+        if "atk" in p or "attack" in p:
+            return _t("里侧攻击", "Set ATK")
+        return _t("里侧", "Set")
     if "def" in p:
         return _t("守", "DEF")
     if "atk" in p or "attack" in p:
@@ -318,11 +331,14 @@ def _draw_card(draw, x: int, y: int, card: Any, w: int = SLOT_W, h: int = SLOT_H
 
 
 def _draw_row(draw, y: int, cards: list, title: str = "", count_hint: str = "") -> None:
+    cards = list(cards or [])
+    extra = len(cards) - 5
     if title:
         f = get_font(12)
-        draw.text((SLOT_X0, y - 20), title + (f"  {count_hint}" if count_hint else ""),
+        hint = count_hint or (f"(+{extra})" if extra > 0 else "")
+        draw.text((SLOT_X0, y - 20), title + (f"  {hint}" if hint else ""),
                   font=f, fill=COL_DIM)
-    cards = list(cards or [])[:5]
+    cards = cards[:5]
     for i in range(5):
         sx = SLOT_X0 + i * (SLOT_W + SLOT_GAP)
         if i < len(cards):
@@ -363,6 +379,11 @@ def _count_badge(draw, x: int, y: int, label: str, value: Any) -> int:
 
 def render_ygo_board(snapshot: Optional[dict], max_options: int = 16) -> bytes:
     """Render a YGO snapshot (room / duel) into a PNG image."""
+    with _PIL_LOCK:
+        return _render_ygo_board_locked(snapshot, max_options)
+
+
+def _render_ygo_board_locked(snapshot: Optional[dict], max_options: int = 16) -> bytes:
     from PIL import Image, ImageDraw
 
     snap = snapshot if isinstance(snapshot, dict) else {}
@@ -508,7 +529,7 @@ def render_ygo_board(snapshot: Optional[dict], max_options: int = 16) -> bytes:
                 y += 2
 
     buf = io.BytesIO()
-    img.save(buf, format="PNG", optimize=True)
+    img.save(buf, format="PNG", compress_level=3)
     return buf.getvalue()
 
 
@@ -532,7 +553,8 @@ def _draw_options_panel(draw, g: dict, opts: list, max_options: int, preduel: bo
     f_small = get_font(12)
     x = BOARD_W + 16
     w = PANEL_W - 32
-    y = 200 if not preduel else 260
+    # Non-preduel: right-panel lines + up to 3 two-line logs end around y≈236.
+    y = 248 if not preduel else 64
     decision = g.get("decision") if isinstance(g.get("decision"), dict) else {}
     hint = str(decision.get("hint") or "")
     if preduel:

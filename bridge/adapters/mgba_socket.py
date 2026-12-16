@@ -88,6 +88,10 @@ KEY_MAP = {
     "l": "L", "r": "R", "wait": "wait",
 }
 
+# Serializes helper compilation across adapters/engines (two sessions starting
+# mGBA at the same time must not race on the same output binary).
+_BUILD_LOCK = threading.Lock()
+
 # Basic English Gen 3 charmap (enough for battle text names on English ROMs).
 _CHARMAP = {0x00: " "}
 for _i, _ch in enumerate("0123456789"):
@@ -312,6 +316,7 @@ class MgbaSocketAdapter:
         self.cached_snapshot: dict[str, Any] = {}
         self._state_dir = self.data_dir / "states" / (Path(self.rom).stem if self.rom else "emerald")
         self._info_cache: dict[str, Any] = {}
+        self._info_cache_at = 0.0
 
     # ---- helper binary / launch -------------------------------------
 
@@ -330,7 +335,8 @@ class MgbaSocketAdapter:
                     flags = r.stdout.split()
             except Exception:  # noqa: BLE001
                 pass
-        MgbaSocketAdapter._sdl_flags_cache = flags
+        if flags:
+            MgbaSocketAdapter._sdl_flags_cache = flags
         return list(flags)
 
     def _binary_path(self) -> Path:
@@ -367,17 +373,30 @@ class MgbaSocketAdapter:
         gcc = shutil.which("gcc") or shutil.which("cc")
         if not gcc:
             raise RuntimeError("缺少 gcc，无法编译 mGBA helper（apk add gcc libmgba-dev）")
-        binary = self._binary_path()
-        sdl = self._sdl2_flags() if binary.name.endswith("_sdl") else []
-        cmd = [gcc, "-O2", str(src)]
-        if sdl:
-            cmd += ["-DHAVE_SDL2", *sdl]
-        cmd += ["-lmgba", "-lpthread", "-o", str(binary)]
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-        if r.returncode != 0 or not binary.exists():
-            raise RuntimeError("mGBA helper 编译失败：" + (r.stderr or r.stdout)[-300:])
-        binary.chmod(0o755)
-        return binary
+        with _BUILD_LOCK:
+            binary = self._binary_path()
+            try:
+                if binary.exists() and os.access(binary, os.X_OK):
+                    if not src.exists() or binary.stat().st_mtime >= src.stat().st_mtime:
+                        return binary
+            except OSError:
+                pass
+            sdl = self._sdl2_flags() if binary.name.endswith("_sdl") else []
+            tmp = binary.with_name(binary.name + f".build{os.getpid()}")
+            cmd = [gcc, "-O2", str(src)]
+            if sdl:
+                cmd += ["-DHAVE_SDL2", *sdl]
+            cmd += ["-lmgba", "-lpthread", "-o", str(tmp)]
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            if r.returncode != 0 or not tmp.exists():
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+                raise RuntimeError("mGBA helper 编译失败：" + (r.stderr or r.stdout)[-300:])
+            tmp.chmod(0o755)
+            os.replace(tmp, binary)
+            return binary
 
     def _launch_helper(self) -> bool:
         if not self.rom or not os.path.exists(self.rom):
@@ -390,14 +409,14 @@ class MgbaSocketAdapter:
             (self.data_dir / "logs").mkdir(parents=True, exist_ok=True)
             self._state_dir.mkdir(parents=True, exist_ok=True)
             save = self.data_dir / "saves" / (Path(self.rom).stem + ".sav")
-            logf = open(self.data_dir / "logs" / "mgba_bridge.log", "ab")
             cmd = [str(binary), "--rom", self.rom, "--port", str(self.port),
                    "--save", str(save), "--state-dir", str(self._state_dir)]
             if self.window:
                 cmd += ["--window", "--scale", str(self.window_scale)]
-            self._proc = subprocess.Popen(
-                cmd, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True,
-            )
+            with open(self.data_dir / "logs" / "mgba_bridge.log", "ab") as logf:
+                self._proc = subprocess.Popen(
+                    cmd, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True,
+                )
         except Exception as e:  # noqa: BLE001
             self.last_error = f"启动 mGBA helper 失败：{e}"
             return False
@@ -805,10 +824,15 @@ class MgbaSocketAdapter:
         r = self._cmd(f"SCREENSHOT {path}")
         return bool(r and r.get("ok"))
 
-    def info(self) -> dict[str, Any]:
+    def info(self, force: bool = False) -> dict[str, Any]:
+        """Helper info (cached briefly: live view polls frames several times/s)."""
+        now = time.monotonic()
+        if not force and self._info_cache and (now - self._info_cache_at) < 3.0:
+            return self._info_cache
         r = self._cmd("INFO")
         if isinstance(r, dict) and r.get("ok"):
             self._info_cache = r
+            self._info_cache_at = now
             return r
         return {}
 
@@ -833,7 +857,7 @@ class MgbaSocketAdapter:
             return None
         w = int(r.get("width") or 0)
         h = int(r.get("height") or 0)
-        if w <= 0 or h <= 0 or len(rgb) < w * h * 3:
+        if w <= 0 or h <= 0 or w > 1024 or h > 1024 or len(rgb) < w * h * 3:
             return None
         return {"width": w, "height": h, "rgb": rgb, "frame": int(r.get("frame") or 0)}
 
@@ -842,19 +866,21 @@ class MgbaSocketAdapter:
         frame = self.capture_frame()
         if not frame:
             # Fallback: helper-side PPM dump.
-            ppm = path + ".ppm" if not path.lower().endswith(".ppm") else path
+            ppm = path + ".ppm" if not path.lower().endswith(".ppm") else path + ".ppm"
             if not self.screenshot(ppm):
                 return False
             try:
                 from PIL import Image
-                Image.open(ppm).save(path)
+                with Image.open(ppm) as im:
+                    im.convert("RGB").save(path, format="PNG")
+                return True
+            except Exception:  # noqa: BLE001
+                return False
+            finally:
                 try:
                     os.unlink(ppm)
                 except OSError:
                     pass
-                return True
-            except Exception:  # noqa: BLE001
-                return False
         try:
             from PIL import Image
             im = Image.frombytes("RGB", (frame["width"], frame["height"]), frame["rgb"])

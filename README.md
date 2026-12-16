@@ -4,11 +4,11 @@
 
 - **游戏王（YGO）**：一键安装真实引擎桥（ProjectIgnis/windbot + .NET 8）→ 查卡/组卡/导入 `.ydk` → 建房/进房/随机匹配 → 与真人玩家 PvP 完整对局（含响应窗口、连锁、多选祭品/素材/凑和、公共对局日志与聊天）。
 - **宝可梦 绿宝石（GBA）**：内置 libmgba helper（自动编译/启动）真实运行绿宝石 ROM（默认无头，可开启 SDL2 窗口显示模拟器画面）；直接解析 Gen3 RAM（地图/坐标/碰撞/传送点/队伍/招式/PP/战斗/inBattle/背包/金钱）与**中文汉化字符表**（对话文本从内存直读，不用 OCR），主 LLM 手动完整游玩；WebUI 可实时看画面并用屏幕按键操作。
-- **实时画面 + 截图**：WebUI 顶部「实时画面」面板显示 GBA 画面/游戏王棋盘（含合法选项按钮，可直接点选执行）；主 LLM 可在查看状态时顺便截图发到聊天，或让播报附带截图。
+- **实时画面 + 截图**：WebUI 顶部「实时画面」面板显示 GBA 画面/游戏王棋盘（含合法选项按钮，可直接点选执行）；主 LLM 可在查看状态时顺便截图发到聊天，或让播报把截图直接发到聊天。
 - **零 VLM**：状态全部来自模拟器内存 / 真实引擎 / 游戏 mod；代码执行动作。
 - 可选：泰拉瑞亚（TerraBlind HTTP）、通用 HTTP 桥；旧 PyBoy Gen1 适配器仅保留兼容，不再默认启用。
 
-> 版本 1.5.0：新增 **WebUI 实时画面面板**（GBA 实时画面 + 屏幕按键 / 游戏王实时棋盘 + 合法选项按钮）、**主 LLM 可选截图发送**（`game_inspect(..., screenshot=true)` / `game_ygo_duel op=state screenshot=true` / 播报附带截图）与 **mGBA 可选 SDL2 窗口模式（非无头）**；其余见文末折叠的「更新日志」。
+> 版本 1.5.1：v1.5.0 的**全量审计修复版**（截图真正直发聊天、肩键/方向键修正、实时面板定时器与缓存、YGO 空快照/数值选项 0、helper 并发与路径空格等）；功能同 v1.5.0：WebUI 实时画面（GBA 画面+按键 / 游戏王棋盘+选项）、主 LLM 可选截图发送、mGBA 可选 SDL2 窗口模式。详见文末折叠的「更新日志」。
 
 ---
 
@@ -69,7 +69,7 @@ Registered 4 hooks ...
 - **主 LLM 截图发送**：
   - `game_inspect(scope="state", screenshot=true)`：查状态的同时把当前画面（GBA 截图 / 游戏王棋盘）作为图片消息发到当前会话；返回文本会注明「已截图发送」。
   - `game_ygo_duel(op="state", screenshot=true)`：同样附带棋盘截图。
-  - 配置页「播报时附带游戏截图」（`notify_screenshot`）：轮到决策/目标完成的播报自动附带一张截图（懒生成，被限流丢弃的播报不会截图）。
+  - 配置页「播报时附带游戏截图」（`notify_screenshot`）：轮到决策/目标完成的播报会把当前画面截图直接发到聊天（懒生成，被限流丢弃的播报不会截图；KiraAI 的 notice 事件只唤醒主 LLM，不会直接发给用户，因此截图走 `send_message_chain` 单独发送）。
   - 截图保存在插件数据目录 `shots/shot_*.png`（自动保留最近 40 张）；棋盘渲染用 Pillow + 系统中文字体（找不到中文字体时自动回落英文标签）。
 
 ## 可选：Jev / laya 自动决策（默认关，不自动下载）
@@ -181,7 +181,7 @@ python3 tests/ygo_multi_test.py           # 自动模式多选/合计组合 5 �
 python3 tests/ygo_pokemon_test.py         # YGO 状态/问题构建 29 项
 python3 tests/pokemon_adapter_test.py     # 旧 Gen1 PyBoy 适配器（legacy）31 项
 python3 tests/mgba_adapter_test.py        # 绿宝石中文 charmap/Gen3 队伍解密/战斗/地图/打断判定 17 项
-python3 tests/live_view_test.py           # 实时画面 API/帧/按键/截图/播报附图/YGO 棋盘渲染 26 项（需 GBA ROM，可设 JEV_TEST_ROM）
+python3 tests/live_view_test.py           # 实时画面 API/帧/按键/截图/播报附图/YGO 棋盘渲染 46 项（GBA 部分需 ROM，可设 JEV_TEST_ROM，缺 ROM 自动跳过）
 python3 tests/consistency_check.py        # 前后端 schema/HTML/main 一致性 188 项
 python3 tests/webui_contract_test.py      # WebUI 路由/DOM/JS 语法/安全转义 28 项
 python3 tests/deck_api_test.py            # 组卡保存/查看/选卡/在线导入/禁卡检测/预设清理 61 项
@@ -200,6 +200,17 @@ sh scripts/install_ygo_bridge.sh          # 从零一键安装真实桥并自测
 
 <details>
 <summary>点击展开更新日志（默认折叠）</summary>
+
+### v1.5.1（v1.5.0 全量审计修复）
+
+- **截图语义修正**：`_send_notice` 不再把截图塞进 notice（notice 只唤醒主 LLM，用户看不到图）——播报附图现在通过 `send_message_chain` 直接发到聊天；仅当无该接口时把 Image 留在 notice 里作为视觉兜底。`_send_screenshot` 校验返回 `ok`，不再把失败当成功。
+- **WebUI 实时面板**：修复关闭 `live_view` 后定时器不清理、指针在按钮外松开导致按键连发不停、键盘映射忽略 contenteditable、YGO 多选提交后按钮保持禁用（刷新不重渲染）、引擎停止后残留旧画面等；方向键改用 `left/right`，新增 L/R 肩键按钮（此前 l/r 被错误映射成左右）；保存配置后立即刷新实时面板。
+- **实时 API**：`/live/gba/key` 支持肩键 l/r、非法 `hold_ms` 容错、`live_view=false` 统一门控所有 `/live/*`；`/live/ygo` 空快照报错（不再渲染空棋盘）、状态过期自动刷新、按快照签名缓存棋盘 PNG（约 140ms→命中缓存 ~0ms）、渲染异常兜底；`/live/ygo/act` 执行前强制刷新状态、数字选项 0 不再被当成空、执行后刷新快照；`/live/ygo/shot` 用最新缓存状态。
+- **渲染**：`shots.py` 增加 PIL 渲染锁（并发安全）；PNG 改用 compress_level=3（渲染 ~138ms→~40ms，体积略增）；修复右侧日志过长与合法选项面板重叠（选项面板下移/预对局上移）；里侧卡显示「里侧守备/里侧攻击」；怪兽区超过 5 张时标题标注 (+N)。
+- **mGBA helper**：`SCREENSHOT` 支持含空格路径；`KEY` 串行化（多连接并发按键不互相打断）；超长行缓冲保护；存档槽位钳制 0-9。
+- **适配器**：helper 编译加锁 + 临时文件原子替换（并发启动不互相踩）；日志 fd 不再泄漏；SDL 探测缓存仅在成功时保留；`INFO` 3 秒 TTL 缓存（实时画面每帧少一次 socket 往返）；`screenshot_png` 回退分支不再误删目标文件；帧尺寸上限校验。
+- **通知**：同一事件绑定多个会话时截图工厂只执行一次（跨 sid 复用）。
+- **测试**：`tests/live_view_test.py` 扩充到 46 项（通知直发/兜底、空快照、多选提交、数字 0 选项、肩键、live_view 门控、真实对局点击选项等）；真实浏览器 23 项通过；全量 713 项通过。
 
 ### v1.5.0（WebUI 实时画面 + 截图发送 + mGBA 窗口模式）
 

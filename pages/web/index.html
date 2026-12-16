@@ -93,12 +93,14 @@
     </div>
     <div class="pad" id="gba_pad">
       <div class="pad-row">
-        <button data-key="l" class="wide">◀</button>
+        <button data-key="l" class="wide">L</button>
         <button data-key="up">▲</button>
-        <button data-key="r" class="wide">▶</button>
+        <button data-key="r" class="wide">R</button>
       </div>
       <div class="pad-row">
+        <button data-key="left">◀</button>
         <button data-key="down">▼</button>
+        <button data-key="right">▶</button>
       </div>
       <div class="pad-row" style="margin-top:12px">
         <button data-key="a" class="ab wide">A</button>
@@ -106,7 +108,7 @@
         <button data-key="start" class="wide">START</button>
         <button data-key="select" class="wide">SELECT</button>
       </div>
-      <div class="pad-label">方向键移动 · A=确认/对话 · B=取消/跑步 · 长按方向键可连续行走</div>
+      <div class="pad-label">方向键移动 · A=确认/对话 · B=取消/跑步 · L/R=肩键 · 长按方向键可连续行走</div>
     </div>
   </div>
 
@@ -477,6 +479,10 @@ async function saveSection(build) {
   const r = await j("POST", "/config", merged);
   alert(r.message || (r.ok ? "已保存" : "保存失败"));
   loadStatus();
+  if (r.ok) {
+    loadConfig();
+    if (typeof liveInfo === "function") liveInfo();
+  }
 }
 
 function toggleLaya() {
@@ -667,6 +673,8 @@ async function liveInfo() {
     LIVE_CFG.fps = d.fps || 4;
     LIVE.gbaFps = Math.max(0.5, Math.min(15, LIVE_CFG.fps || 4));
     if (!LIVE_CFG.enabled) {
+      clearInterval(LIVE.gbaTimer); clearInterval(LIVE.ygoTimer);
+      LIVE.gbaTimer = null; LIVE.ygoTimer = null;
       el("live_wrap").style.display = "none";
       return;
     }
@@ -699,9 +707,7 @@ function scheduleLive() {
 
 function showGbaPlaceholder(msg) {
   const box = el("gba_screen");
-  if (!box.querySelector("img")) {
-    box.innerHTML = '<div class="placeholder">' + esc(msg || "启动宝可梦绿宝石引擎后，这里会显示实时画面。") + "</div>";
-  }
+  box.innerHTML = '<div class="placeholder">' + esc(msg || "启动宝可梦绿宝石引擎后，这里会显示实时画面。") + "</div>";
 }
 
 async function gbaRefresh(force) {
@@ -742,6 +748,11 @@ async function gbaKey(key, holdMs) {
 }
 
 // On-screen D-pad: press-and-hold repeats the key for smooth walking.
+let LIVE_HOLD_BTN = null;
+function stopGbaHold() {
+  if (LIVE.gbaHold) { clearInterval(LIVE.gbaHold); LIVE.gbaHold = null; }
+  if (LIVE_HOLD_BTN) { LIVE_HOLD_BTN.classList.remove("down"); LIVE_HOLD_BTN = null; }
+}
 function bindGbaPad() {
   const pad = el("gba_pad");
   if (!pad) return;
@@ -750,18 +761,18 @@ function bindGbaPad() {
     const isDir = ["up", "down", "left", "right", "l", "r"].includes(key);
     const start = (ev) => {
       ev.preventDefault();
+      stopGbaHold();
       btn.classList.add("down");
-      const mapped = key === "l" ? "left" : (key === "r" ? "right" : key);
-      gbaKey(mapped, isDir ? 260 : 90);
+      LIVE_HOLD_BTN = btn;
+      gbaKey(key, isDir ? 260 : 90);
       if (isDir) {
         clearInterval(LIVE.gbaHold);
-        LIVE.gbaHold = setInterval(() => gbaKey(mapped, 220), 240);
+        LIVE.gbaHold = setInterval(() => gbaKey(key, 220), 240);
       }
     };
     const stop = (ev) => {
       if (ev) ev.preventDefault();
-      btn.classList.remove("down");
-      if (LIVE.gbaHold) { clearInterval(LIVE.gbaHold); LIVE.gbaHold = null; }
+      stopGbaHold();
     };
     btn.addEventListener("pointerdown", start);
     btn.addEventListener("pointerup", stop);
@@ -769,11 +780,17 @@ function bindGbaPad() {
     btn.addEventListener("pointercancel", stop);
     btn.addEventListener("contextmenu", e => e.preventDefault());
   });
-  // Keyboard support when focus is inside the panel.
+  // Pointer released outside the button/window must not leave a held key running.
+  window.addEventListener("pointerup", stopGbaHold);
+  window.addEventListener("pointercancel", stopGbaHold);
+  window.addEventListener("blur", stopGbaHold);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) stopGbaHold(); });
+  // Keyboard support (ignores text inputs/contenteditable).
   document.addEventListener("keydown", (ev) => {
     if (!liveEnabled()) return;
-    const tag = (ev.target && ev.target.tagName || "").toLowerCase();
-    if (tag === "input" || tag === "textarea" || tag === "select") return;
+    const t = ev.target;
+    const tag = (t && t.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select" || (t && t.isContentEditable)) return;
     const map = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right",
                   z: "a", Z: "a", x: "b", X: "b", Enter: "start", Shift: "select" };
     const k = map[ev.key];
@@ -790,10 +807,10 @@ async function gbaShot() {
 
 function showYgoPlaceholder(msg) {
   const box = el("ygo_screen");
-  if (!box.querySelector("img")) {
-    box.innerHTML = '<div class="placeholder">' + esc(msg || "游戏王对局开始后，这里会显示棋盘与合法选项。") + "</div>";
-  }
+  box.innerHTML = '<div class="placeholder">' + esc(msg || "游戏王对局开始后，这里会显示棋盘与合法选项。") + "</div>";
   el("ygo_actions").innerHTML = "";
+  el("ygo_actions").dataset.sig = "";
+  YGO_MULTI = null;
 }
 
 async function ygoRefresh(force) {
@@ -865,6 +882,7 @@ function renderYgoActions(actions) {
         if (!r.ok) el("ygo_meta").textContent = "操作失败: " + (r.error || JSON.stringify(r));
       } catch (e) { el("ygo_meta").textContent = "操作失败: " + e; }
       btn.disabled = false;
+      box.dataset.sig = "";
       ygoRefresh(true);
     });
   });
@@ -878,6 +896,7 @@ function renderYgoActions(actions) {
         const r = await j("POST", "/live/ygo/act", { options: opts });
         if (!r.ok) el("ygo_meta").textContent = "操作失败: " + (r.error || JSON.stringify(r));
       } catch (e) { el("ygo_meta").textContent = "操作失败: " + e; }
+      box.dataset.sig = "";
       ygoRefresh(true);
     });
   }

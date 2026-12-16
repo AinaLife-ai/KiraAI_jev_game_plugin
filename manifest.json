@@ -1,7 +1,7 @@
 {
     "plugin_id": "KiraAI_jev_game_plugin",
     "display_name": "Kira Jev Game",
-    "version": "1.5.0",
+    "version": "1.5.1",
     "author": "znq19",
     "description": "让 KiraAI 真实游玩任意游戏：默认主 LLM 通过工具手动游玩（速度最快、token 最省、语义完整、关键判断由主 LLM 做）；游戏王支持一键安装真实引擎桥+公共服/自建服 PvP 对战（查卡/组卡/禁卡检测/建房进房/完整对局/公共日志）；宝可梦绿宝石 GBA 通过无头 mGBA 真实运行（RAM 状态/中文对话直读/队伍/战斗/背包/地图碰撞/按键与连招）；WebUI 实时画面（GBA 画面+按钮/游戏王棋盘+选项）与主 LLM 截图发送、mGBA 可选 SDL2 窗口模式；可选 Jev/laya 自动决策（默认关闭，不自动下载）。",
     "core_version": ">=2.33.1",

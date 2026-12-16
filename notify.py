@@ -119,6 +119,18 @@ class NotifyRouter:
         """Queue one notification. `image` may be a path or a zero-arg factory
         (called in a worker thread only if the event passes rate limiting)."""
         targets = self._route(engine_id, kind, bound_sids, dedupe_key)
+        if callable(image) and len(targets) > 1:
+            # Capture once per notification even when several sids are bound.
+            factory = image
+            cached: dict[str, Any] = {"done": False, "value": None}
+
+            def image_once(_f=factory, _c=cached):
+                if not _c["done"]:
+                    _c["value"] = _f()
+                    _c["done"] = True
+                return _c["value"]
+
+            image = image_once
         for sid in targets:
             if self._queue.full():
                 # Drop oldest to keep the loop unblocked.

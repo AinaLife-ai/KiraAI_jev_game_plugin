@@ -91,6 +91,8 @@ class KiraGameAgentPlugin(BasePlugin):
         self._events: list[dict] = []
         self._preset_task = None
         self._preset_lock = None
+        # WebUI live board render cache: {"sig": str, "png": bytes}
+        self._live_ygo_cache: dict[str, Any] = {}
         try:
             from .ygo_ops import set_preset_state_path
             set_preset_state_path(ygo_preset_check.cache_path(self.ygo_installer.dir))
@@ -660,12 +662,20 @@ class KiraGameAgentPlugin(BasePlugin):
         return ""
 
     async def _send_notice(self, sid: str, text: str, image: Optional[str] = None) -> None:
-        """Send a notice; optional `image` (PNG path) is attached as an Image."""
+        """Wake the main LLM with a notice; optional screenshot goes to chat.
+
+        KiraAI notice events are LLM-facing (they trigger a turn but are not
+        echoed to the IM adapter), so the picture is delivered separately via
+        send_message_chain. Only when that path is unavailable do we attach
+        the Image to the notice chain (at least a vision LLM can see it).
+        """
         elems: list[Any] = [Text(text)]
         if image:
-            img = self._image_element(image)
-            if img is not None:
-                elems.append(img)
+            sent = await self._send_screenshot(sid, image, caption="🎮 当前游戏画面")
+            if not sent:
+                img = self._image_element(image)
+                if img is not None:
+                    elems.append(img)
         await self.ctx.publish_notice(sid, MessageChain(elems), is_mentioned=True)
 
     # ---- screenshots (chat + WebUI live view) ---------------------------
@@ -690,10 +700,10 @@ class KiraGameAgentPlugin(BasePlugin):
         return d
 
     def _shot_path(self, game: str, prefix: str = "shot") -> Path:
+        import uuid
         stamp = time.strftime("%Y%m%d-%H%M%S")
-        ms = int((time.time() % 1) * 1000)
         safe = "".join(ch for ch in (game or "game") if ch.isalnum() or ch in "-_") or "game"
-        return self._shot_dir() / f"{prefix}_{safe}_{stamp}-{ms:03d}.png"
+        return self._shot_dir() / f"{prefix}_{safe}_{stamp}-{uuid.uuid4().hex[:8]}.png"
 
     def _prune_shots(self, keep: int = 40) -> None:
         try:
@@ -725,11 +735,18 @@ class KiraGameAgentPlugin(BasePlugin):
             if g == "ygo_engine":
                 adapter = eng.adapter
                 snap = getattr(eng, "cached_snapshot", None) or {}
-                if not snap and adapter is not None:
+                if adapter is not None:
                     try:
-                        snap = adapter.get_state() or {}
+                        if hasattr(adapter, "get_cached_state"):
+                            snap = adapter.get_cached_state(1.5) or snap
+                        elif not snap:
+                            snap = adapter.get_state() or {}
                     except Exception:  # noqa: BLE001
-                        snap = {}
+                        pass
+                if isinstance(snap, dict) and snap:
+                    eng.cached_snapshot = snap
+                if not isinstance(snap, dict) or not snap:
+                    return None
                 png = shots.render_ygo_board(snap)
                 path = self._shot_path(g, "shot")
                 path.write_bytes(png)
@@ -740,7 +757,12 @@ class KiraGameAgentPlugin(BasePlugin):
         return None
 
     async def _send_screenshot(self, sid: str, path: str, caption: str = "") -> bool:
-        """Send a PNG to the chat session as a real Image message."""
+        """Send a PNG to the chat session as a real Image message.
+
+        Uses `ctx.send_message_chain` (direct adapter delivery). A notice event
+        cannot be used as a fallback: it only wakes the LLM, the user would
+        never see the image.
+        """
         img = self._image_element(path)
         if img is None:
             return False
@@ -749,18 +771,20 @@ class KiraGameAgentPlugin(BasePlugin):
             elems.append(Text(caption))
         elems.append(img)
         chain = MessageChain(elems)
+        sender = getattr(self.ctx, "send_message_chain", None)
+        if not callable(sender):
+            log.warning("send_message_chain unavailable; cannot deliver screenshot to chat")
+            return False
         try:
-            sender = getattr(self.ctx, "send_message_chain", None)
-            if callable(sender):
-                await sender(sid, chain)
-                return True
-        except Exception as e:  # noqa: BLE001
-            log.warning("send_message_chain failed: %s", e)
-        try:
-            await self.ctx.publish_notice(sid, chain, is_mentioned=False)
+            res = sender(sid, chain)
+            if asyncio.iscoroutine(res):
+                res = await res
+            if getattr(res, "ok", True) is False:
+                log.warning("send_message_chain returned not ok: %s", getattr(res, "err", ""))
+                return False
             return True
         except Exception as e:  # noqa: BLE001
-            log.warning("publish_notice image failed: %s", e)
+            log.warning("send_message_chain failed: %s", e)
             return False
 
     def _escalate_emit(self, sid: str, game: str, reason: str) -> None:
@@ -1751,14 +1775,13 @@ class KiraGameAgentPlugin(BasePlugin):
     # ---- WebUI live view API -------------------------------------------
 
     def _live_engine(self, game: str) -> Optional[DecisionEngine]:
-        """Pick the engine shown in the WebUI live panel for a game."""
-        for eng in self.engines.values():
+        """Pick the engine shown in the WebUI live panel for a game.
+
+        Prefer the most recently created engine of that game (a fresh session
+        replaces an older one); engines dict preserves insertion order.
+        """
+        for eng in reversed(list(self.engines.values())):
             if getattr(eng, "game", "") == game:
-                return eng
-        # Fall back to an existing default engine for any session.
-        for eid in self.sessions.all_engines():
-            eng = self.engines.get(eid)
-            if eng is not None and getattr(eng, "game", "") == game:
                 return eng
         return None
 
@@ -1800,7 +1823,10 @@ class KiraGameAgentPlugin(BasePlugin):
             return {"ok": False, "error": "宝可梦绿宝石引擎尚未启动"}
         adapter = eng.adapter
         scale = max(1, min(4, int(scale or 2)))
-        frame = await asyncio.to_thread(adapter.capture_frame)
+        try:
+            frame = await asyncio.to_thread(adapter.capture_frame)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"读取画面失败: {e}"}
         if not frame:
             return {"ok": False, "error": str(getattr(adapter, "last_error", "") or "mGBA helper 未连接")}
         png = await asyncio.to_thread(shots.frame_to_png, frame, scale)
@@ -1808,7 +1834,8 @@ class KiraGameAgentPlugin(BasePlugin):
             return {"ok": False, "error": "帧编码失败"}
         win = False
         try:
-            win = bool((await asyncio.to_thread(adapter.info)).get("window"))
+            info = await asyncio.to_thread(adapter.info)
+            win = bool((info or {}).get("window"))
         except Exception:  # noqa: BLE001
             pass
         return {
@@ -1824,32 +1851,41 @@ class KiraGameAgentPlugin(BasePlugin):
 
     @register.api(method="POST", path="/live/gba/key", auth=True, summary="向 GBA 发送按键")
     async def api_live_gba_key(self, body: dict = None):
+        if not self.bridge_cfg.get("live_view", True):
+            return {"ok": False, "error": "实时画面已关闭"}
         if not isinstance(body, dict):
             return {"ok": False, "error": "body 必须是 JSON 对象"}
         key = str(body.get("key") or "").strip().lower()
-        hold = int(body.get("hold_ms") or 90)
+        try:
+            hold = int(body.get("hold_ms") or 90)
+        except (TypeError, ValueError):
+            hold = 90
         hold = max(20, min(1500, hold))
+        # l/r are the shoulder buttons (Left/Right shoulders); the D-pad uses
+        # up/down/left/right. KEY_MAP maps l→L, r→R.
         valid = {"up", "down", "left", "right", "a", "b", "start", "select", "l", "r", "wait"}
-        if key == "l":
-            key = "left"
-        if key == "r":
-            key = "right"
         if key not in valid:
             return {"ok": False, "error": f"未知按键: {key}"}
         eng = self._live_engine("mgba_http")
         if eng is None or eng.adapter is None:
             return {"ok": False, "error": "宝可梦绿宝石引擎尚未启动"}
-        ok = await asyncio.to_thread(eng.adapter.act, [{"type": "press", "key": key, "frames": max(1, hold // 16)}])
+        try:
+            ok = await asyncio.to_thread(
+                eng.adapter.act, [{"type": "press", "key": key, "frames": max(1, hold // 16)}]
+            )
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"按键失败: {e}"}
         eng.wake()
         return {"ok": bool(ok), "key": key, "hold_ms": hold}
 
     @register.api(method="POST", path="/live/gba/shot", auth=True, summary="保存 GBA 截图")
     async def api_live_gba_shot(self, body: dict = None):
+        if not self.bridge_cfg.get("live_view", True):
+            return {"ok": False, "error": "实时画面已关闭"}
         eng = self._live_engine("mgba_http")
         if eng is None:
             return {"ok": False, "error": "宝可梦绿宝石引擎尚未启动"}
-        eid = _engine_id(eng.sid, "mgba_http") if getattr(eng, "sid", "") else next(
-            (k for k, v in self.engines.items() if v is eng), "")
+        eid = next((k for k, v in self.engines.items() if v is eng), "")
         path = await asyncio.to_thread(self._capture_screenshot_sync, eid, "mgba_http", 2)
         return {"ok": bool(path), "path": path or "", "error": "" if path else "截图失败"}
 
@@ -1861,16 +1897,35 @@ class KiraGameAgentPlugin(BasePlugin):
         if eng is None or eng.adapter is None:
             return {"ok": False, "error": "游戏王引擎尚未启动"}
         adapter = eng.adapter
-        snap = getattr(eng, "cached_snapshot", None)
-        if not snap:
+        try:
+            if hasattr(adapter, "get_cached_state"):
+                snap = await asyncio.to_thread(adapter.get_cached_state, 0.8)
+            else:
+                snap = getattr(eng, "cached_snapshot", None) or await asyncio.to_thread(adapter.get_state)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"读取游戏王状态失败: {e}"}
+        if not isinstance(snap, dict) or not snap or snap.get("ok") is False:
+            return {"ok": False, "error": "游戏王桥未连接或未返回状态"}
+        eng.cached_snapshot = snap
+        # Cache the rendered PNG by snapshot signature: the board only changes
+        # on state transitions, so polling is cheap (render ≈ 40-140 ms).
+        try:
+            import hashlib
+            sig = hashlib.sha1(
+                json.dumps(snap, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+            ).hexdigest()
+        except Exception:  # noqa: BLE001
+            sig = ""
+        cached = self._live_ygo_cache
+        if sig and cached.get("sig") == sig and cached.get("png"):
+            png = cached["png"]
+        else:
             try:
-                snap = await asyncio.to_thread(adapter.get_state)
-                eng.cached_snapshot = snap
+                png = await asyncio.to_thread(shots.render_ygo_board, snap)
             except Exception as e:  # noqa: BLE001
-                return {"ok": False, "error": f"读取游戏王状态失败: {e}"}
-        if not isinstance(snap, dict) or not snap.get("ok", True):
-            return {"ok": False, "error": "游戏王桥未返回状态"}
-        png = await asyncio.to_thread(shots.render_ygo_board, snap)
+                return {"ok": False, "error": f"棋盘渲染失败: {e}"}
+            if sig:
+                self._live_ygo_cache = {"sig": sig, "png": png}
         room = snap.get("room") if isinstance(snap.get("room"), dict) else {}
         g = snap.get("game") if isinstance(snap.get("game"), dict) else {}
         opts = g.get("legal_actions") or []
@@ -1907,6 +1962,8 @@ class KiraGameAgentPlugin(BasePlugin):
 
     @register.api(method="POST", path="/live/ygo/act", auth=True, summary="执行游戏王合法选项")
     async def api_live_ygo_act(self, body: dict = None):
+        if not self.bridge_cfg.get("live_view", True):
+            return {"ok": False, "error": "实时画面已关闭"}
         if not isinstance(body, dict):
             return {"ok": False, "error": "body 必须是 JSON 对象"}
         raw = body.get("option")
@@ -1915,7 +1972,8 @@ class KiraGameAgentPlugin(BasePlugin):
         if isinstance(raw, (list, tuple)):
             opts = [str(x).strip() for x in raw if str(x).strip() != ""]
         else:
-            opts = [x.strip() for x in str(raw or "").split(",") if x.strip() != ""]
+            text = "" if raw is None else str(raw)
+            opts = [x.strip() for x in text.split(",") if x.strip() != ""]
         if not opts:
             return {"ok": False, "error": "缺少 option"}
         eng = self._live_engine("ygo_engine")
@@ -1924,7 +1982,12 @@ class KiraGameAgentPlugin(BasePlugin):
         adapter = eng.adapter
         try:
             from .ygo_ops import act_payload, options_map
-            snap = getattr(eng, "cached_snapshot", None) or await asyncio.to_thread(adapter.get_state) or {}
+            # Always re-read the state before acting: option indices are only
+            # valid against the bridge's current pending decision.
+            try:
+                snap = await asyncio.to_thread(adapter.get_state) or getattr(eng, "cached_snapshot", None) or {}
+            except Exception:  # noqa: BLE001
+                snap = getattr(eng, "cached_snapshot", None) or {}
             omap = options_map(snap)
             game = (snap or {}).get("game") or {}
             if game.get("multi_select"):
@@ -1950,12 +2013,21 @@ class KiraGameAgentPlugin(BasePlugin):
                 if not res.get("ok"):
                     return {"ok": False, "error": str(res.get("error") or "动作被引擎拒绝")}
                 eng.wake()
+            # Refresh the cached snapshot so the next board poll shows the new state.
+            try:
+                fresh = await asyncio.to_thread(adapter.get_state)
+                if isinstance(fresh, dict) and fresh:
+                    eng.cached_snapshot = fresh
+            except Exception:  # noqa: BLE001
+                pass
             return {"ok": True, "options": opts}
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": f"执行失败: {e}"}
 
     @register.api(method="POST", path="/live/ygo/shot", auth=True, summary="保存游戏王棋盘截图")
     async def api_live_ygo_shot(self, body: dict = None):
+        if not self.bridge_cfg.get("live_view", True):
+            return {"ok": False, "error": "实时画面已关闭"}
         eng = self._live_engine("ygo_engine")
         if eng is None:
             return {"ok": False, "error": "游戏王引擎尚未启动"}

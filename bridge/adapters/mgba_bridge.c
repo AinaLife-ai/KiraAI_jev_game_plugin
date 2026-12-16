@@ -57,6 +57,7 @@ static struct mCore* gCore = NULL;
 static color_t* gVideo = NULL;
 static unsigned gWidth = 240, gHeight = 160;
 static pthread_mutex_t gMutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t gKeyMutex = PTHREAD_MUTEX_INITIALIZER;
 static volatile int gRunning = 1;
 static volatile uint32_t gKeys = 0;      /* socket-driven keys */
 static volatile uint32_t gKeysWin = 0;   /* SDL keyboard keys */
@@ -349,10 +350,12 @@ static void handleLine(char* line, char* resp, size_t rsz) {
             snprintf(resp, rsz, "{\"ok\":false,\"error\":\"unknown key\"}");
             return;
         }
+        pthread_mutex_lock(&gKeyMutex);
         gKeys = bit;
         sleepMs(frames * (1000.0 / 59.7275));
         gKeys = 0;
         sleepMs(2 * (1000.0 / 59.7275));
+        pthread_mutex_unlock(&gKeyMutex);
         snprintf(resp, rsz, "{\"ok\":true}");
         return;
     }
@@ -367,8 +370,18 @@ static void handleLine(char* line, char* resp, size_t rsz) {
         return;
     }
     if (!strcasecmp(cmd, "SCREENSHOT")) {
+        /* Path is the rest of the line (may contain spaces on Windows/macOS). */
+        const char* p = line;
+        while (*p && *p != ' ' && *p != '\t') p++;
+        while (*p == ' ' || *p == '\t') p++;
         char path[900] = {0};
-        if (sscanf(line, "%*s %899s", path) != 1) {
+        snprintf(path, sizeof(path), "%s", p);
+        size_t plen = strlen(path);
+        while (plen > 0 && (path[plen - 1] == '\r' || path[plen - 1] == '\n' ||
+                            path[plen - 1] == ' ' || path[plen - 1] == '\t')) {
+            path[--plen] = 0;
+        }
+        if (plen == 0) {
             snprintf(resp, rsz, "{\"ok\":false,\"error\":\"bad path\"}");
             return;
         }
@@ -380,7 +393,8 @@ static void handleLine(char* line, char* resp, size_t rsz) {
     }
     if (!strcasecmp(cmd, "SAVE_STATE") || !strcasecmp(cmd, "LOAD_STATE")) {
         int slot = 0;
-        sscanf(line, "%*s %d", &slot);
+        if (sscanf(line, "%*s %d", &slot) != 1) slot = 0;
+        if (slot < 0 || slot > 9) slot = 0;
         char path[1100];
         bool write = !strcasecmp(cmd, "SAVE_STATE");
         bool ok = false;
@@ -437,6 +451,11 @@ static void* clientLoop(void* arg) {
     }
     size_t used = 0;
     while (gRunning) {
+        if (used >= 8192 - 1) {
+            /* Overlong line without newline: drop the buffer, keep serving. */
+            used = 0;
+            line[0] = 0;
+        }
         ssize_t n = recv(cfd, line + used, 8192 - 1 - used, 0);
         if (n <= 0) break;
         used += (size_t)n;
