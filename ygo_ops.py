@@ -438,7 +438,7 @@ def format_duel_state(
             text += f"（数值合计需{'=' if multi.get('sum_mode', True) else '≥'}{multi['sum']}）"
         text += "：op=act option=编号1,编号2 一次提交"
         if multi.get("cancelable"):
-            text += "，或选 cancel 取消"
+            text += "，或选列表中 cancel 选项的编号取消"
         lines.append(text)
     opts = options_map(g)
     if opts:

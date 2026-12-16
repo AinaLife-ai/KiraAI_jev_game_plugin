@@ -476,7 +476,16 @@ async def duel(plugin, event, op: str, **kw) -> str:
             if op == "chain":
                 return "多选决策（祭品/素材/凑和）请用 op=act 一次提交，不用 chain。"
             for ref in raw_options:
-                res = await asyncio.to_thread(adapter.submit, {"option": str(ref)})
+                target_ref = str(ref)
+                if target_ref.strip().lower() in ("cancel", "取消", "__none__"):
+                    found = ""
+                    for oid, opt in options_map(snap).items():
+                        if str(opt.get("action", "")).lower() == "cancel":
+                            found = str(oid)
+                            break
+                    if found:
+                        target_ref = found
+                res = await asyncio.to_thread(adapter.submit, {"option": target_ref})
                 if not res.get("ok"):
                     fresh = await asyncio.to_thread(adapter.get_state) or snap
                     return (_fail(f"多选提交 {ref} 失败", res, adapter)

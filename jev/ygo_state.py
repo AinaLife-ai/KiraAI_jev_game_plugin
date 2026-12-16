@@ -222,6 +222,7 @@ def build_ygo_questions(snapshot: dict[str, Any], goal: str = "") -> dict[str, A
                 has_cancel = True
             else:
                 pick_items.append((oid, a))
+        pick_items = pick_items[:20]
         mn = max(0, int(multi.get("min", 1) or 0))
         mx = int(multi.get("max", 1) or 1)
         mx = min(mx, len(pick_items))
@@ -231,8 +232,12 @@ def build_ygo_questions(snapshot: dict[str, Any], goal: str = "") -> dict[str, A
         sum_mode = bool(multi.get("sum_mode", True))
         combos: dict[str, str] = {}
         max_combos = 32
+        attempts = 0
         for size in range(mn, mx + 1):
             for idxs in itertools.combinations(range(len(pick_items)), size):
+                attempts += 1
+                if attempts > 5000:
+                    break
                 if sum_req:
                     s1 = sum(int(pick_items[i][1].get("sum_value") or 0) for i in idxs)
                     s2 = sum(
@@ -260,7 +265,7 @@ def build_ygo_questions(snapshot: dict[str, Any], goal: str = "") -> dict[str, A
                 combos[key] = desc
                 if len(combos) >= max_combos:
                     break
-            if len(combos) >= max_combos:
+            if len(combos) >= max_combos or attempts > 5000:
                 break
         if (multi.get("cancelable") or mn == 0) and (has_cancel or mn == 0):
             combos["__none__"] = "不选/取消"

@@ -132,7 +132,7 @@ namespace WindBot.Game.Kira
                     return Err($"无法解析选项编号：{piece}");
                 indices.Add(value);
             }
-            if (indices.Count == 0 && !decision.Cancelable)
+            if (indices.Count == 0 && !decision.Cancelable && decision.Min > 0)
                 return Err("空选择不被允许");
             bool cancelOnly = indices.Count == 1 && decision.Options.Count > 0
                               && indices[0] == decision.Options.Count - 1
