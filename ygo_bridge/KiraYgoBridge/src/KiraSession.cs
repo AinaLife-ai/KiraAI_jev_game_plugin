@@ -926,11 +926,14 @@ namespace WindBot.Game.Kira
             }
         }
 
-        private static Dictionary<string, object> CardView(ClientCard card, bool hideUnknown)
+        private static Dictionary<string, object> CardView(ClientCard card, bool hideUnknown,
+            string zone = null)
         {
             var d = new Dictionary<string, object>();
             bool onField = KiraOptions.IsOnField(card);
             bool faceDown = (card.Position & 0xA) != 0 && (card.Position & 0x5) == 0;
+            if (!string.IsNullOrEmpty(zone)) d["zone"] = zone;
+            if (card.Sequence >= 0) d["sequence"] = card.Sequence;
             if (hideUnknown && onField && faceDown)
             {
                 d["name"] = "里侧卡";
@@ -960,13 +963,27 @@ namespace WindBot.Game.Kira
             return d;
         }
 
-        private static List<Dictionary<string, object>> Zone(IEnumerable<ClientCard> cards, bool hide)
+        private static List<Dictionary<string, object>> Zone(IEnumerable<ClientCard> cards, bool hide,
+            string zone = null)
         {
             var list = new List<Dictionary<string, object>>();
             if (cards == null) return list;
             foreach (var card in cards)
-                if (card != null) list.Add(CardView(card, hide));
+                if (card != null) list.Add(CardView(card, hide, zone));
             return list;
+        }
+
+        /// <summary>Split a ClientField into separate monster / spell-trap rows so the
+        /// UI and the model always know which zone a face-down card belongs to
+        /// (flat concat lost that: a set trap looked identical to a set monster).</summary>
+        public static List<Dictionary<string, object>> FieldMonsterZone(ClientField f, bool hide)
+        {
+            return Zone(f.MonsterZone, hide, "monster");
+        }
+
+        public static List<Dictionary<string, object>> FieldSpellZone(ClientField f, bool hide)
+        {
+            return Zone(f.SpellZone, hide, "spell");
         }
 
         private static List<string> Names(IEnumerable<ClientCard> cards)
@@ -1065,9 +1082,16 @@ namespace WindBot.Game.Kira
                     game["phase"] = PhaseName(duel.Phase);
                     game["is_my_turn"] = duel.Player == 0;
                     game["opponent_hand_count"] = op.Hand.Count;
-                    game["hand"] = Zone(me.Hand, false);
-                    game["field_my"] = Zone(me.MonsterZone.Concat(me.SpellZone), false);
-                    game["field_op"] = Zone(op.MonsterZone.Concat(op.SpellZone), true);
+                    game["hand"] = Zone(me.Hand, false, "hand");
+                    game["field_my_monster"] = FieldMonsterZone(me, false);
+                    game["field_my_spell"] = FieldSpellZone(me, false);
+                    game["field_op_monster"] = FieldMonsterZone(op, true);
+                    game["field_op_spell"] = FieldSpellZone(op, true);
+                    // Backward-compatible flat lists (concat of both rows).
+                    game["field_my"] = Zone(me.MonsterZone, false, "monster");
+                    ((List<Dictionary<string, object>>)game["field_my"]).AddRange(FieldSpellZone(me, false));
+                    game["field_op"] = Zone(op.MonsterZone, true, "monster");
+                    ((List<Dictionary<string, object>>)game["field_op"]).AddRange(FieldSpellZone(op, true));
                     game["grave_my"] = Names(me.Graveyard);
                     game["grave_op"] = Names(op.Graveyard);
                     game["banished_my"] = Names(me.Banished);

@@ -295,6 +295,12 @@ def _draw_card(draw, x: int, y: int, card: Any, w: int = SLOT_W, h: int = SLOT_H
         pos = _pos_short(c.get("position", "face-down")) or _t("里侧", "Set")
         draw.text((x + 10, y + 12), _t("里侧卡", "Face-down"), font=name_font, fill=COL_TEXT)
         draw.text((x + 10, y + 34), pos, font=small, fill=COL_DIM)
+        z = str(c.get("zone") or "").lower()
+        if z in ("monster", "spell"):
+            draw.text((x + 10, y + h - 22),
+                      _t("怪兽区" if z == "monster" else "魔陷区",
+                         "Monster" if z == "monster" else "S/T"),
+                      font=small, fill=(180, 196, 214))
         return
     name = str(c.get("name") or "?")
     lines = _wrap_lines(draw, name, name_font, w - 18, max_lines=3)
@@ -535,11 +541,24 @@ def _render_ygo_board_locked(snapshot: Optional[dict], max_options: int = 16) ->
 
 def _split_field(field: Any, kind: str) -> list:
     """Split a flat field list into monster / spell-trap rows when the bridge
-    does not provide separate arrays. Cards are classified by their type."""
+    does not provide separate arrays.
+
+    The bridge tags every field card with `zone` (monster | spell) — that is
+    the only reliable source for face-down cards, whose identity/type is
+    hidden from the opponent. Fall back to card type for older bridges/mocks
+    that only send the flat list.
+    """
     out = []
-    for c in (field or []):
+    cards = list(field or [])
+    has_zone = any(isinstance(c, dict) and str(c.get("zone") or "").lower() in ("monster", "spell")
+                   for c in cards)
+    for c in cards:
         cd = _card_dict(c)
-        t = _card_type(cd)
+        z = str(cd.get("zone") or "").lower()
+        if has_zone:
+            t = z if z in ("monster", "spell") else _card_type(cd)
+        else:
+            t = _card_type(cd)
         if kind == "monster" and t == "monster":
             out.append(c)
         elif kind == "spell" and t != "monster":

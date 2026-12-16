@@ -101,6 +101,36 @@ def main():
     check("state keeps public log", "最近公开事件" in text)
     check("state hides opponent hand", "对手: 真人 手牌4张" in text)
     check("face-down stays unknown", "里侧卡(未知)" in text)
+    # Zone-split fields (bridge v1.5.2+): monster vs spell/trap rows, and a
+    # face-down card keeps its zone (public info) while its identity stays hidden.
+    snap_z = {
+        "stage": "dueling",
+        "room": {"name": "arena", "players": ["我方", "真人"]},
+        "game": {
+            "my_lp": 8000, "op_lp": 8000, "turn": 1, "phase": "main1", "is_my_turn": True,
+            "hand": [], "field_my": [], "field_op": [],
+            "field_my_monster": [{"name": "Dark Magician", "atk": 2500, "def": 2100, "position": "attack",
+                                  "zone": "monster"}],
+            "field_my_spell": [{"name": "里侧卡", "position": "face-down-def", "hidden": True,
+                                "zone": "spell"}],
+            "field_op_monster": [{"name": "里侧卡", "position": "face-down-def", "hidden": True,
+                                  "zone": "monster"}],
+            "field_op_spell": [{"name": "里侧卡", "position": "face-down-def", "hidden": True,
+                                "zone": "spell"}],
+            "legal_actions": [],
+        },
+    }
+    text_z = format_duel_state(snap_z, stage="dueling", with_effects=False)
+    check("zone-split rows shown", "我方怪兽区(1)" in text_z and "我方魔陷区(1)" in text_z, text_z)
+    check("opponent zone rows shown", "对方怪兽区(1)" in text_z and "对方魔陷区(1)" in text_z, text_z)
+    check("face-down keeps zone hint", "里侧卡(未知)·魔陷区" in text_z and "里侧卡(未知)·怪兽区" in text_z, text_z)
+    check("flat list with zone tags splits by zone",
+          "对方怪兽区(1)" in format_duel_state({
+              "stage": "dueling", "room": {},
+              "game": {"my_lp": 1, "op_lp": 1, "turn": 1, "phase": "main1",
+                       "field_op": [{"name": "里侧卡", "hidden": True, "zone": "monster"},
+                                    {"name": "里侧卡", "hidden": True, "zone": "spell"}],
+                       "legal_actions": []}}, stage="dueling", with_effects=False))
     check("compact state is small", len(text) < 1600, str(len(text)))
     big = dict(SNAP)
     big["game"] = dict(SNAP["game"])

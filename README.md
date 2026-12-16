@@ -8,7 +8,7 @@
 - **零 VLM**：状态全部来自模拟器内存 / 真实引擎 / 游戏 mod；代码执行动作。
 - 可选：泰拉瑞亚（TerraBlind HTTP）、通用 HTTP 桥；旧 PyBoy Gen1 适配器仅保留兼容，不再默认启用。
 
-> 版本 1.5.1：v1.5.0 的**全量审计修复版**（截图真正直发聊天、肩键/方向键修正、实时面板定时器与缓存、YGO 空快照/数值选项 0、helper 并发与路径空格等）；功能同 v1.5.0：WebUI 实时画面（GBA 画面+按键 / 游戏王棋盘+选项）、主 LLM 可选截图发送、mGBA 可选 SDL2 窗口模式。详见文末折叠的「更新日志」。
+> 版本 1.5.2：修复 **YGO 里侧卡分区**（桥新增 `zone` 标记与 `field_*_monster`/`field_*_spell` 分区字段，里侧卡也能分清怪兽区/魔陷区，文本/棋盘/WebUI 一致）并重做**播报附图**语义（播报直发聊天并自动搭车带截图、**不唤醒主 LLM**；主 LLM 主动发图仍是 `screenshot=true` 传参）。详见文末折叠的「更新日志」。
 
 ---
 
@@ -69,7 +69,7 @@ Registered 4 hooks ...
 - **主 LLM 截图发送**：
   - `game_inspect(scope="state", screenshot=true)`：查状态的同时把当前画面（GBA 截图 / 游戏王棋盘）作为图片消息发到当前会话；返回文本会注明「已截图发送」。
   - `game_ygo_duel(op="state", screenshot=true)`：同样附带棋盘截图。
-  - 配置页「播报时附带游戏截图」（`notify_screenshot`）：轮到决策/目标完成的播报会把当前画面截图直接发到聊天（懒生成，被限流丢弃的播报不会截图；KiraAI 的 notice 事件只唤醒主 LLM，不会直接发给用户，因此截图走 `send_message_chain` 单独发送）。
+  - 配置页「播报时附带游戏截图」（`notify_screenshot`）：开启后，轮到决策/目标完成的播报会**直接发到聊天并自动搭车附上一张当前画面**（文本+图片一条消息，`send_message_chain`），**不会唤醒主 LLM**（不产生额外 notice/额外回合）；截图懒生成，被限流丢弃的播报不会截图。主 LLM 主动发图则是工具传参（上面两条 `screenshot=true`）。
   - 截图保存在插件数据目录 `shots/shot_*.png`（自动保留最近 40 张）；棋盘渲染用 Pillow + 系统中文字体（找不到中文字体时自动回落英文标签）。
 
 ## 可选：Jev / laya 自动决策（默认关，不自动下载）
@@ -174,14 +174,14 @@ guides/                    # 小白指南
 
 ```bash
 python3 smoke_test.py                     # 引擎/门控/通知/缓存/升级等 77 项
-python3 tests/ygo_ops_test.py             # 选项寻址/状态格式/组卡校验 40 项
+python3 tests/ygo_ops_test.py             # 选项寻址/状态格式/分区/组卡校验 44 项
 python3 tests/ygo_network_test.py         # 无 Jev 联机全链路（mock 桥，双客户端）63 项
 python3 tests/ygo_auto_test.py            # 自动模式回归（真桥 mock）14 项
 python3 tests/ygo_multi_test.py           # 自动模式多选/合计组合 5 项
 python3 tests/ygo_pokemon_test.py         # YGO 状态/问题构建 29 项
 python3 tests/pokemon_adapter_test.py     # 旧 Gen1 PyBoy 适配器（legacy）31 项
 python3 tests/mgba_adapter_test.py        # 绿宝石中文 charmap/Gen3 队伍解密/战斗/地图/打断判定 17 项
-python3 tests/live_view_test.py           # 实时画面 API/帧/按键/截图/播报附图/YGO 棋盘渲染 46 项（GBA 部分需 ROM，可设 JEV_TEST_ROM，缺 ROM 自动跳过）
+python3 tests/live_view_test.py           # 实时画面 API/帧/按键/截图/播报双通道/YGO 棋盘渲染 55 项（GBA 部分需 ROM，可设 JEV_TEST_ROM，缺 ROM 自动跳过）
 python3 tests/consistency_check.py        # 前后端 schema/HTML/main 一致性 188 项
 python3 tests/webui_contract_test.py      # WebUI 路由/DOM/JS 语法/安全转义 28 项
 python3 tests/deck_api_test.py            # 组卡保存/查看/选卡/在线导入/禁卡检测/预设清理 61 项
@@ -200,6 +200,12 @@ sh scripts/install_ygo_bridge.sh          # 从零一键安装真实桥并自测
 
 <details>
 <summary>点击展开更新日志（默认折叠）</summary>
+
+### v1.5.2（YGO 里侧卡分区修复 + 播报附图语义重做）
+
+- **YGO 里侧卡分区（修复已知边界）**：桥 `KiraSession.cs` 的 `CardView` 增加 `zone`（monster/spell/hand）与 `sequence`；`GetState` 新增 `field_my_monster` / `field_my_spell` / `field_op_monster` / `field_op_spell` 四个分区行（旧的扁平 `field_my/field_op` 保留兼容，每张卡带 `zone`）。`ygo_ops.format_duel_state` 输出「我方怪兽区 / 我方魔陷区 / 对方怪兽区 / 对方魔陷区」，里侧卡显示「里侧卡(未知)·魔陷区 / ·怪兽区」；`shots.py` 渲染优先按 `zone` 分列并在里侧卡上标出所在区；mock 桥同步支持；桥 `--selftest` 新增 3 项（35/35）。
+- **播报附图语义重做（两通道）**：`NotifyRouter` 增加 `chat` 通道（`send_message_chain` 直发用户，**不唤醒 LLM**）与原有 `wake` 通道（`publish_notice` 唤醒主 LLM）并存、共享限流。`notify_screenshot` 开启时，`need_input/goal_done` 事件：① wake 通道给主 LLM 发纯文本决策通知；② chat 通道给用户发「播报文本+截图」一条消息（懒生成截图，多会话共用一次截图）。主 LLM 主动发图仍为 `game_inspect(..., screenshot=true)` / `game_ygo_duel op=state screenshot=true` 传参，走 `send_message_chain` 发当前会话。
+- **测试**：`live_view_test.py` 55 项（新增 wake/chat 双通道、限流不触发截图、端到端事件→双通道、renderer 分区）；`ygo_ops_test.py` 44 项（分区文本/里侧卡区提示）；全量 722 项通过；真实 KiraAI 加载 21 项；桥 selftest 35/35。
 
 ### v1.5.1（v1.5.0 全量审计修复）
 

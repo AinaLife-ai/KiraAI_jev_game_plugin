@@ -119,6 +119,23 @@ namespace KiraYgoBridge
             Check("deck file written", System.IO.File.Exists(goodPath));
             try { System.IO.File.Delete(goodPath); } catch { }
 
+            // Field zone split: a face-down card must keep its zone (monster vs spell/trap)
+            // even when the card identity is hidden from the opponent's view.
+            var cf = new ClientField();
+            cf.Init(0, 0);
+            cf.MonsterZone[0] = new ClientCard(46986414, CardLocation.MonsterZone, 0,
+                (int)CardPosition.FaceDownDefence, 0);
+            cf.SpellZone[1] = new ClientCard(46986414, CardLocation.SpellZone, 1,
+                (int)CardPosition.FaceDownDefence, 0);
+            var fm = KiraSession.FieldMonsterZone(cf, true);
+            var fs = KiraSession.FieldSpellZone(cf, true);
+            Check("face-down monster zone tagged", fm.Count == 1 && fm[0]["zone"].ToString() == "monster"
+                  && fm[0].ContainsKey("hidden"), string.Join(",", fm.Select(x => x["zone"])));
+            Check("face-down spell zone tagged", fs.Count == 1 && fs[0]["zone"].ToString() == "spell"
+                  && fs[0].ContainsKey("hidden"), string.Join(",", fs.Select(x => x["zone"])));
+            Check("zone rows keep sequence", fm.Count == 1 && fm[0]["sequence"].Equals(0)
+                  && fs.Count == 1 && fs[0]["sequence"].Equals(1));
+
             Console.WriteLine($"\n== {_pass} passed, {_fail} failed ==");
             return _fail == 0 ? 0 : 1;
         }

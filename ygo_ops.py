@@ -252,6 +252,15 @@ def card_effect(card: Any, limit: int = 70) -> str:
     return ""
 
 
+ZONE_ZH = {"monster": "怪兽区", "spell": "魔陷区", "hand": "手牌"}
+
+def card_zone(card: Any) -> str:
+    """Zone tag emitted by the bridge: monster | spell | hand | '' (unknown)."""
+    if not isinstance(card, dict):
+        return ""
+    z = str(card.get("zone") or "").strip().lower()
+    return z if z in ZONE_ZH else ""
+
 def card_brief(card: Any, with_effect: bool = False, effect_limit: int = 70, show_position: bool = True) -> str:
     """``神秘番茄 L4 ATK1400/DEF1100 表侧攻击`` (effect optional)."""
     if not isinstance(card, dict):
@@ -272,7 +281,11 @@ def card_brief(card: Any, with_effect: bool = False, effect_limit: int = 70, sho
     if pos:
         bits.append(POSITION_ZH.get(str(pos), str(pos)))
     if card.get("face_down") or card.get("hidden"):
-        return "里侧卡(未知)"
+        # Zone is public information even when the card is face-down: a set
+        # card in the S/T zone is a spell/trap, one in the monster zone is a
+        # monster. Only the identity stays hidden.
+        z = card_zone(card)
+        return "里侧卡(未知)" + (f"·{ZONE_ZH[z]}" if z else "")
     if with_effect:
         eff = card_effect(card, limit=effect_limit)
         if eff:
@@ -414,10 +427,35 @@ def format_duel_state(
     if g.get("hand") is not None:
         lines.append(format_zone("我方手牌", g.get("hand"), limit=12, with_effect=with_effects,
                                  effect_limit=effect_limit, show_position=False))
-    for key, title in (("field_my", "我方场上"), ("field_op", "对方场上")):
-        if g.get(key) is not None:
-            lines.append(format_zone(title, g.get(key), limit=14,
-                                     with_effect=with_effects and key == "field_my",
+    for side, title in (("my", "我方"), ("op", "对方")):
+        mon = g.get(f"field_{side}_monster")
+        spl = g.get(f"field_{side}_spell")
+        if mon is not None or spl is not None:
+            lines.append(format_zone(f"{title}怪兽区", mon or [], limit=7,
+                                     with_effect=with_effects and side == "my",
+                                     effect_limit=effect_limit))
+            lines.append(format_zone(f"{title}魔陷区", spl or [], limit=8,
+                                     with_effect=with_effects and side == "my",
+                                     effect_limit=effect_limit))
+            continue
+        flat = g.get(f"field_{side}")
+        if flat is None:
+            continue
+        # Older bridges / mocks only send a flat list: split by the zone tag
+        # when present (needed for face-down cards whose type is hidden),
+        # otherwise fall back to card type.
+        if any(card_zone(c) for c in flat):
+            lines.append(format_zone(f"{title}怪兽区",
+                                     [c for c in flat if card_zone(c) == "monster"], limit=7,
+                                     with_effect=with_effects and side == "my",
+                                     effect_limit=effect_limit))
+            lines.append(format_zone(f"{title}魔陷区",
+                                     [c for c in flat if card_zone(c) == "spell"], limit=8,
+                                     with_effect=with_effects and side == "my",
+                                     effect_limit=effect_limit))
+        else:
+            lines.append(format_zone(f"{title}场上", flat, limit=14,
+                                     with_effect=with_effects and side == "my",
                                      effect_limit=effect_limit))
     counts = []
     for key, title in (

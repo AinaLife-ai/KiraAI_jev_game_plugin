@@ -108,8 +108,12 @@ class Seat:
             info = dict(CARDS.get(c["name"], {}))
             info["name"] = c["name"]
             info["position"] = c["position"]
+            if c.get("zone"):
+                info["zone"] = c["zone"]
             if c["position"] == "face-down":
                 info = {"name": "里侧卡", "position": "face-down", "hidden": True}
+                if c.get("zone"):
+                    info["zone"] = c["zone"]
             out.append(info)
         return out
 
@@ -119,8 +123,13 @@ class Seat:
             info = dict(CARDS.get(c["name"], {}))
             info["name"] = c["name"]
             info["position"] = c["position"]
+            if c.get("zone"):
+                info["zone"] = c["zone"]
             out.append(info)
         return out
+
+    def field_zone(self, zone: str) -> list[dict]:
+        return [c for c in self.own_field() if c.get("zone") == zone]
 
 
 class Room:
@@ -281,7 +290,8 @@ class Room:
             return self._resolve_response(idx, opt)
         if a in ("summon", "summon_def"):
             seat.hand.remove(opt["card"])
-            seat.field.append({"name": opt["card"], "position": "attack" if a == "summon" else "defense"})
+            seat.field.append({"name": opt["card"], "position": "attack" if a == "summon" else "defense",
+                               "zone": "monster"})
             seat.normal_summoned = True
             self.log.append(f"{seat.name} 召唤 {opt['card']}")
             if opt["card"] == "Mystic Tomato":
@@ -289,7 +299,9 @@ class Room:
             self._check_trap_hole(idx, opt["card"])
         elif a == "set":
             seat.hand.remove(opt["card"])
-            seat.field.append({"name": opt["card"], "position": "face-down"})
+            ctype = CARDS.get(opt["card"], {}).get("type", "monster")
+            seat.field.append({"name": opt["card"], "position": "face-down",
+                               "zone": "monster" if ctype == "monster" else "spell"})
             self.log.append(f"{seat.name} 盖放 1 张卡")
         elif a == "activate":
             self._activate(idx, opt)
@@ -346,7 +358,7 @@ class Room:
             if monsters:
                 best = max(monsters, key=lambda c: CARDS.get(c, {}).get("atk", 0))
                 seat.grave.remove(best)
-                seat.field.append({"name": best, "position": "attack"})
+                seat.field.append({"name": best, "position": "attack", "zone": "monster"})
                 self.log.append(f"死者苏生：特殊召唤 {best}")
         elif card == "Mystical Space Typhoon":
             target = next((c for c in opp.field if c["position"] == "face-down"), None)
@@ -470,6 +482,10 @@ class Room:
             "hand": [dict(CARDS.get(c, {}), name=c) for c in seat.hand],
             "field_my": seat.own_field(),
             "field_op": opp.public_field() if opp else [],
+            "field_my_monster": seat.field_zone("monster"),
+            "field_my_spell": seat.field_zone("spell"),
+            "field_op_monster": (opp.field_zone("monster") if opp else []),
+            "field_op_spell": (opp.field_zone("spell") if opp else []),
             "grave_my": list(seat.grave),
             "grave_op": list(opp.grave) if opp else [],
             "banished_my": list(seat.banished),

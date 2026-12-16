@@ -493,7 +493,8 @@ class KiraGameAgentPlugin(BasePlugin):
             use_baseline=self.jev_cfg["use_baseline"],
         )
         self.notify = NotifyRouter(
-            send=self._send_notice,
+            send=self._send_notice,          # wake channel: notice -> main LLM
+            chat_send=self._send_chat,       # chat channel: direct to user (no LLM wake)
             min_interval=self.notify_cfg["min_interval"],
             extra_sids=self.notify_cfg["extra_sids"],
             default_session=True,
@@ -614,11 +615,19 @@ class KiraGameAgentPlugin(BasePlugin):
             dedupe = str(payload.get("fingerprint", ""))[:120]
         elif kind == "room_update":
             dedupe = str(payload.get("text", ""))[:80]
-        image = None
+        # Wake channel: notice to the main LLM (drives the manual play loop).
+        self.notify.enqueue(eid, kind, text, bound, dedupe_key=dedupe)
+        # Chat channel: user-facing ride-along broadcast. When
+        # notify_screenshot is on, the current picture is attached to the
+        # broadcast and sent straight to chat — the LLM is NOT woken for it
+        # (no extra notice, no extra turn). Throttled per (sid, kind) by
+        # min_interval (dedupe_key empty), unlike the per-state wake notice.
         if self.notify_cfg.get("notify_screenshot") and kind in ("need_input", "goal_done"):
+            btext = self._broadcast_text(kind, payload, eid) or "🎮 当前游戏画面"
             game = str(payload.get("game") or (getattr(eng, "game", "") if eng else ""))
             image = lambda _eid=eid, _game=game: self._capture_screenshot_sync(_eid, _game, 2)
-        self.notify.enqueue(eid, kind, text, bound, dedupe_key=dedupe, image=image)
+            self.notify.enqueue(eid, kind, btext, bound, dedupe_key="",
+                                image=image, channel="chat")
 
     def _event_text(self, kind: str, payload: dict, eid: str = "") -> str:
         if kind == "room_update":
@@ -661,21 +670,75 @@ class KiraGameAgentPlugin(BasePlugin):
             return ""
         return ""
 
+    def _broadcast_text(self, kind: str, payload: dict, eid: str = "") -> str:
+        """Short user-facing text for the chat-channel broadcast (no LLM hints)."""
+        if kind == "room_update":
+            return str(payload.get("text", ""))
+        eng = self.engines.get(eid)
+        game = str(payload.get("game") or (getattr(eng, "game", "") if eng else ""))
+        snap = getattr(eng, "cached_snapshot", None) if eng is not None else None
+        summary = ""
+        if eng is not None and snap:
+            try:
+                summary = self._compact_summary(eng, snap)
+            except Exception:  # noqa: BLE001
+                summary = ""
+        # The compact summary ends with LLM-facing tool hints; the user-facing
+        # broadcast must not tell the human to call game_* tools.
+        for hint in ("详情 game_ygo_duel op=state，操作 op=act option=编号",
+                     "详情 game_ygo_duel op=state，操作 op=act option=编号"):
+            summary = summary.replace(hint, "").strip()
+        label = "游戏王" if game == "ygo_engine" else (
+            "宝可梦 绿宝石" if game == "mgba_http" else (game or "游戏"))
+        if kind == "need_input":
+            return f"🎮 {label}：{payload.get('reason', '轮到你操作')}。{summary}".strip()
+        if kind == "goal_done":
+            return f"✅ 目标完成：{payload.get('goal', '?')}。{summary}".strip()
+        if kind == "danger":
+            return f"⚠️ 危险等级上升（{payload.get('level', '?')}）。{summary}".strip()
+        if kind == "stuck":
+            return f"🔄 检测到卡住，正在调整策略。{summary}".strip()
+        return ""
+
+    async def _send_chat(self, sid: str, text: str, image: Optional[str] = None) -> None:
+        """Chat-channel broadcast: text (+ optional ride-along screenshot) sent
+        straight to the chat adapter via send_message_chain. The main LLM is
+        NOT woken by this path."""
+        elems: list[Any] = []
+        if text:
+            elems.append(Text(text))
+        if image:
+            img = self._image_element(image)
+            if img is not None:
+                if not text:
+                    elems.append(Text("🎮 当前游戏画面"))
+                elems.append(img)
+        if not elems:
+            return
+        sender = getattr(self.ctx, "send_message_chain", None)
+        if not callable(sender):
+            log.warning("send_message_chain unavailable; cannot deliver chat broadcast")
+            return
+        try:
+            res = sender(sid, MessageChain(elems))
+            if asyncio.iscoroutine(res):
+                res = await res
+            if getattr(res, "ok", True) is False:
+                log.warning("chat broadcast not ok: %s", getattr(res, "err", ""))
+        except Exception as e:  # noqa: BLE001
+            log.warning("chat broadcast failed: %s", e)
+
     async def _send_notice(self, sid: str, text: str, image: Optional[str] = None) -> None:
-        """Wake the main LLM with a notice; optional screenshot goes to chat.
+        """Wake-channel: publish a notice so the main LLM takes a turn.
 
         KiraAI notice events are LLM-facing (they trigger a turn but are not
-        echoed to the IM adapter), so the picture is delivered separately via
-        send_message_chain. Only when that path is unavailable do we attach
-        the Image to the notice chain (at least a vision LLM can see it).
+        echoed to the IM adapter), so user-facing pictures go through the
+        chat channel (`_send_chat` / send_message_chain) instead. When an
+        image is passed here (e.g. a direct caller) it is sent to chat first.
         """
         elems: list[Any] = [Text(text)]
         if image:
-            sent = await self._send_screenshot(sid, image, caption="🎮 当前游戏画面")
-            if not sent:
-                img = self._image_element(image)
-                if img is not None:
-                    elems.append(img)
+            await self._send_chat(sid, "", image=image)
         await self.ctx.publish_notice(sid, MessageChain(elems), is_mentioned=True)
 
     # ---- screenshots (chat + WebUI live view) ---------------------------

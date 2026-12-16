@@ -180,14 +180,19 @@ async def test_mgba_live():
         await asyncio.to_thread(eng.adapter.stop)
 
 async def test_notify_image():
-    print("== notify image support ==")
+    print("== notify channels: wake (LLM) vs chat (user, ride-along screenshot) ==")
     from jev_game_plugin.notify import NotifyRouter, _accepts_image
     from jev_game_plugin.main import KiraGameAgentPlugin
     check("_send_notice accepts image kwarg", _accepts_image(KiraGameAgentPlugin._send_notice))
+    check("_send_chat accepts image kwarg", _accepts_image(KiraGameAgentPlugin._send_chat))
     sent = []
+    chat_sent = []
 
     async def send(sid, text, image=None):
         sent.append((sid, text, image))
+
+    async def chat_send(sid, text, image=None):
+        chat_sent.append((sid, text, image))
 
     calls = {"n": 0}
 
@@ -195,39 +200,80 @@ async def test_notify_image():
         calls["n"] += 1
         return "/tmp/fake.png"
 
-    r = NotifyRouter(send, min_interval=0.5, default_session=True)
+    r = NotifyRouter(send, chat_send=chat_send, min_interval=0.5, default_session=True)
     r.start()
-    r.enqueue("e1", "need_input", "T1", ["qq:gm:1"], dedupe_key="fp1", image=factory)
+    # wake channel: per-fingerprint dedupe
+    r.enqueue("e1", "need_input", "W1", ["qq:gm:1"], dedupe_key="fp1")
+    await asyncio.sleep(0.1)
+    r.enqueue("e1", "need_input", "W2", ["qq:gm:1"], dedupe_key="fp1")   # deduped
+    await asyncio.sleep(0.1)
+    # chat channel: ride-along screenshot; throttled per (sid, kind) by min_interval
+    r.enqueue("e1", "need_input", "C1", ["qq:gm:1"], dedupe_key="", image=factory, channel="chat")
     await asyncio.sleep(0.15)
-    # rate-limited duplicate (same dedupe key) must NOT invoke the image factory
-    r.enqueue("e1", "need_input", "T2", ["qq:gm:1"], dedupe_key="fp1", image=factory)
+    r.enqueue("e1", "need_input", "C2", ["qq:gm:1"], dedupe_key="", image=factory, channel="chat")  # throttled
     await asyncio.sleep(0.1)
     await r.stop()
-    check("notify sent with image", len(sent) == 1 and sent[0][2] == "/tmp/fake.png", sent)
-    check("image factory called once (lazy)", calls["n"] == 1, calls)
-    check("stats count images", r.images == 1 and r.stats().get("images") == 1, r.stats())
+    check("wake channel sent once (deduped)", [t for _, t, _ in sent] == ["W1"], sent)
+    check("chat channel sent with image", len(chat_sent) == 1 and chat_sent[0][2] == "/tmp/fake.png", chat_sent)
+    check("throttled chat event did not call image factory", calls["n"] == 1, calls)
+    check("stats count images/chat_sent", r.images == 1 and r.chat_sent == 1, r.stats())
 
-    # _send_notice: screenshot goes to chat via send_message_chain, notice stays text-only
+    # _send_notice is wake-only (text to LLM, no image element);
+    # _send_chat sends text+image to user via send_message_chain (no LLM wake).
     ctx = FakeCtx()
     cfg = {"section_jev": {"backend": "jev", "api_key": ""}, "section_bridge": {"enabled_games": []},
            "section_ygo": {}, "section_notify": {"notify_enabled": False}}
     plugin = KiraGameAgentPlugin(ctx, cfg)
     await plugin._send_notice("qq:gm:1", "hi", image="/tmp/fake.png")
     check("notice text sent to LLM", len(ctx.notices) == 1 and ctx.notices[0][1].elements[0].text == "hi", ctx.notices)
-    check("notice chain has no image when chat send works",
-          len(ctx.notices[0][1].elements) == 1, ctx.notices[0][1].elements)
-    check("screenshot delivered to chat", len(ctx.sent) == 1 and any(
+    check("notice chain stays text-only", len(ctx.notices[0][1].elements) == 1, ctx.notices[0][1].elements)
+    check("image delivered to chat separately", len(ctx.sent) == 1 and any(
         type(e).__name__ == "Image" for e in ctx.sent[0][1].elements), ctx.sent)
 
-    # Without send_message_chain the Image stays on the notice (LLM-vision fallback)
+    ctx.sent.clear(); ctx.notices.clear()
+    await plugin._send_chat("qq:gm:1", "轮到你决策", image="/tmp/fake.png")
+    check("chat broadcast does not wake LLM", len(ctx.notices) == 0, ctx.notices)
+    check("chat broadcast carries text+image", len(ctx.sent) == 1 and len(ctx.sent[0][1].elements) == 2
+          and any(type(e).__name__ == "Image" for e in ctx.sent[0][1].elements), ctx.sent)
+
+    # Without send_message_chain, chat broadcast fails gracefully (no crash)
     class CtxNoSend(FakeCtx):
         async def send_message_chain(self, sid, chain):
             raise AttributeError("no send_message_chain")
     ctx2 = CtxNoSend()
     plugin2 = KiraGameAgentPlugin(ctx2, cfg)
-    await plugin2._send_notice("qq:gm:1", "hi", image="/tmp/fake.png")
-    check("fallback keeps image in notice", any(
-        type(e).__name__ == "Image" for e in ctx2.notices[0][1].elements), ctx2.notices)
+    await plugin2._send_chat("qq:gm:1", "hi", image="/tmp/fake.png")
+    check("no send_message_chain tolerated", len(ctx2.sent) == 0 and len(ctx2.notices) == 0, ctx2.sent)
+
+    # End-to-end: engine need_input event -> wake notice to LLM + chat broadcast
+    # with ride-along screenshot to the user (single event, two channels).
+    ctx3 = FakeCtx()
+    cfg3 = {"section_jev": {"backend": "jev", "api_key": ""},
+            "section_bridge": {"enabled_games": ["ygo_engine"]},
+            "section_ygo": {},
+            "section_notify": {"notify_enabled": True, "notify_min_interval": 0.0,
+                               "notify_screenshot": True}}
+    plugin3 = KiraGameAgentPlugin(ctx3, cfg3)
+    await plugin3.initialize()
+    fake_eng = SimpleNamespace(
+        game="ygo_engine", sid="qq:gm:1", cached_snapshot={"game": {"my_lp": 8000, "op_lp": 8000, "turn": 1}},
+        stage=lambda: "dueling", goal="", recent_decisions=[],
+        adapter=SimpleNamespace(get_cached_state=lambda max_age=1.5: {"game": {"my_lp": 8000, "op_lp": 8000}}),
+    )
+    plugin3.engines["qq:gm:1::ygo_engine"] = fake_eng
+    plugin3.sessions.bind("qq:gm:1", "qq:gm:1::ygo_engine")
+    plugin3._on_engine_event("qq:gm:1::ygo_engine", "need_input",
+                             {"options": 3, "reason": "我方回合", "fingerprint": "fp-e2e", "game": "ygo_engine"})
+    await asyncio.sleep(0.8)
+    plugin3.engines.clear()   # fake engine has no stop(); just drop it before terminate
+    await plugin3.terminate()
+    wake_texts = [e[1].elements[0].text for e in ctx3.notices if e[1].elements and hasattr(e[1].elements[0], "text")]
+    check("e2e: wake notice sent to LLM", any("轮到你决策" in t or "需要你的操作" in t for t in wake_texts), wake_texts)
+    check("e2e: chat broadcast sent to user", len(ctx3.sent) == 1, ctx3.sent)
+    if ctx3.sent:
+        elems = ctx3.sent[0][1].elements
+        check("e2e: chat broadcast has text+image", len(elems) == 2
+              and any(type(e).__name__ == "Image" for e in elems), elems)
 
     # Empty YGO snapshot must be an error, not an empty board
     fake_eng = SimpleNamespace(game="ygo_engine", sid="qq:gm:9", cached_snapshot={},
@@ -283,6 +329,22 @@ async def main():
     check("empty snapshot renders", png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 2000)
     png2 = shots.render_ygo_board(None)
     check("none snapshot renders", png2[:8] == b"\x89PNG\r\n\x1a\n")
+    # Zone-tagged face-down cards must be split by zone, not by (hidden) type.
+    flat = [{"name": "里侧卡", "hidden": True, "position": "face-down-def", "zone": "monster"},
+            {"name": "里侧卡", "hidden": True, "position": "face-down-def", "zone": "spell"}]
+    check("renderer splits face-down by zone",
+          len(shots._split_field(flat, "monster")) == 1 and len(shots._split_field(flat, "spell")) == 1)
+    snap_z = {"stage": "dueling", "room": {"name": "r"},
+              "game": {"has_duel": True, "my_lp": 8000, "op_lp": 8000, "turn": 1, "phase": "main1",
+                       "is_my_turn": True, "hand": [],
+                       "field_my_monster": [], "field_my_spell": [],
+                       "field_op_monster": [{"name": "里侧卡", "hidden": True, "zone": "monster",
+                                             "position": "face-down-def"}],
+                       "field_op_spell": [{"name": "里侧卡", "hidden": True, "zone": "spell",
+                                           "position": "face-down-def"}],
+                       "legal_actions": []}}
+    png3 = shots.render_ygo_board(snap_z)
+    check("zone-tagged board renders", png3[:8] == b"\x89PNG\r\n\x1a\n" and len(png3) > 3000, len(png3))
     await test_notify_image()
     await test_ygo_live()
     await test_mgba_live()

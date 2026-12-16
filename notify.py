@@ -1,5 +1,14 @@
 """Notify router: per-session rate-limited async queue.
 
+Two delivery channels (both go through this queue so rate limits are shared):
+
+- ``wake`` (default): the send callable publishes a KiraAI notice — it wakes
+  the main LLM for a decision (LLM-facing; NOT echoed to the IM user).
+- ``chat``: the send callable sends a message straight to the chat adapter
+  via ``send_message_chain`` — the user sees text (+ optional screenshot)
+  WITHOUT waking the LLM. This is the "ride-along broadcast" channel used for
+  automatic progress pictures.
+
 Rules (user requirements):
 - The session that issued the command gets the notification by default
   (no need to pre-configure a whitelist).
@@ -7,11 +16,12 @@ Rules (user requirements):
 - Never block the decision loop: enqueue is non-blocking, bounded queue
   drops oldest on overflow, worker sends with timeout.
 - Per (sid, kind) minimum interval to avoid spam.
-- Optional screenshot: an entry may carry an image path; the worker passes
-  it to the send callable as keyword `image=` when supported.
+- Optional screenshot: an entry may carry an image path (or a zero-arg
+  factory evaluated lazily in the worker); the worker passes it to the send
+  callable as keyword `image=` when supported.
 
 Pure routing logic (_route) is unit-testable offline; the worker uses
-asyncio.Queue and a framework-agnostic send callable.
+asyncio.Queue and framework-agnostic send callables.
 """
 from __future__ import annotations
 
@@ -42,25 +52,29 @@ class NotifyRouter:
         self,
         send: SendFn,
         *,
+        chat_send: Optional[SendFn] = None,
         min_interval: float = 30.0,
         extra_sids: Optional[list[str]] = None,
         default_session: bool = True,
         queue_size: int = 200,
         send_timeout: float = 10.0,
     ) -> None:
-        self.send = send
+        self.send = send                      # wake channel (notice -> LLM)
+        self.chat_send = chat_send            # chat channel (direct to user)
         self.min_interval = min_interval
         self.extra_sids = list(extra_sids or [])
         self.default_session = default_session
         self.queue_size = queue_size
         self.send_timeout = send_timeout
         self._send_takes_image = _accepts_image(send)
+        self._chat_takes_image = _accepts_image(chat_send) if chat_send else False
         self._queue: asyncio.Queue = asyncio.Queue(maxsize=queue_size)
         self._last: dict[tuple[str, str, str], float] = {}  # (sid, kind, dedupe) -> ts
         self._worker: Optional[asyncio.Task] = None
         self.dropped = 0
         self.sent = 0
         self.images = 0
+        self.chat_sent = 0
 
     # ---- lifecycle -------------------------------------------------
 
@@ -115,9 +129,19 @@ class NotifyRouter:
     # ---- enqueue (never blocks the caller) -------------------------
 
     def enqueue(self, engine_id: str, kind: str, text: str, bound_sids: list[str],
-                dedupe_key: str = "", image: Any = None) -> None:
-        """Queue one notification. `image` may be a path or a zero-arg factory
-        (called in a worker thread only if the event passes rate limiting)."""
+                dedupe_key: str = "", image: Any = None, channel: str = "wake") -> None:
+        """Queue one notification.
+
+        `channel`:
+          - "wake" (default): notice to the main LLM (does not reach the user);
+          - "chat": send directly to the chat (user sees it, LLM is NOT woken).
+        `image` may be a path or a zero-arg factory (called in a worker thread
+        only if the event passes rate limiting; shared across bound sids).
+        """
+        if channel not in ("wake", "chat"):
+            channel = "wake"
+        if channel == "chat" and not callable(self.chat_send):
+            channel = "wake"  # no chat channel configured -> keep LLM path
         targets = self._route(engine_id, kind, bound_sids, dedupe_key)
         if callable(image) and len(targets) > 1:
             # Capture once per notification even when several sids are bound.
@@ -141,7 +165,7 @@ class NotifyRouter:
                 except asyncio.QueueEmpty:
                     pass
             try:
-                self._queue.put_nowait((sid, text, image))
+                self._queue.put_nowait((sid, text, image, channel))
             except asyncio.QueueFull:
                 self.dropped += 1
 
@@ -152,6 +176,7 @@ class NotifyRouter:
             item = await self._queue.get()
             sid, text = item[0], item[1]
             image = item[2] if len(item) > 2 else None
+            channel = item[3] if len(item) > 3 else "wake"
             try:
                 img_path = image
                 if callable(img_path):
@@ -160,17 +185,27 @@ class NotifyRouter:
                     except Exception as e:  # noqa: BLE001
                         log.warning("notify image factory failed: %s", e)
                         img_path = None
-                if img_path and self._send_takes_image:
-                    await asyncio.wait_for(self.send(sid, text, image=img_path),
-                                           timeout=self.send_timeout)
-                    self.images += 1
+                if channel == "chat" and callable(self.chat_send):
+                    fn, takes_image = self.chat_send, self._chat_takes_image
+                    if img_path and takes_image:
+                        await asyncio.wait_for(fn(sid, text, image=img_path),
+                                               timeout=self.send_timeout)
+                        self.images += 1
+                    else:
+                        await asyncio.wait_for(fn(sid, text), timeout=self.send_timeout)
+                    self.chat_sent += 1
                 else:
-                    await asyncio.wait_for(self.send(sid, text), timeout=self.send_timeout)
-                self.sent += 1
+                    if img_path and self._send_takes_image:
+                        await asyncio.wait_for(self.send(sid, text, image=img_path),
+                                               timeout=self.send_timeout)
+                        self.images += 1
+                    else:
+                        await asyncio.wait_for(self.send(sid, text), timeout=self.send_timeout)
+                    self.sent += 1
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # noqa: BLE001
-                log.warning("notify to %s failed: %s", sid, e)
+                log.warning("notify to %s (%s) failed: %s", sid, channel, e)
             finally:
                 self._queue.task_done()
 
@@ -178,6 +213,7 @@ class NotifyRouter:
         return {
             "queued": self._queue.qsize(),
             "sent": self.sent,
+            "chat_sent": self.chat_sent,
             "images": self.images,
             "dropped": self.dropped,
             "default_session": self.default_session,
