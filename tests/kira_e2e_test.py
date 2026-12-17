@@ -433,18 +433,23 @@ async def main():
         eng._last_input_prompt_at = 0.0
 
         # --- 1. engine need_input -> notify -> chat plugin -> batch -> LLM turn ---
+        system_texts = []
         ok = await wait_until(lambda: len(model.requests) >= 1, timeout=6.0)
         check("need_input notice woke the LLM via real workflow", ok,
               f"requests={len(model.requests)} events={[e['kind'] for e in inst._events][-6:]}")
         if model.requests:
             req0 = model.requests[0]
             sys_text = "\n".join(getattr(p, "content", "") for p in req0.system_prompt)
-            check("LLM request has [游戏 Agent] summary", "[游戏 Agent]" in sys_text, sys_text[:200])
+            user_txt = "\n".join(getattr(p, "content", "") for p in req0.user_prompt)
+            check("LLM request has [游戏 Agent] summary in user prompt",
+                  "[游戏 Agent]" in user_txt, user_txt[:200])
+            check("dynamic summary not in system prompt (cache-safe)",
+                  "[游戏 Agent]" not in sys_text, sys_text[:200])
             tool_names = [t.name for t in (req0.tool_set.tools if req0.tool_set else [])]
             check("LLM request has game_ygo_duel tool", "game_ygo_duel" in tool_names, str(tool_names))
             check("LLM request has game_ygo tool", "game_ygo" in tool_names, str(tool_names))
-            user_txt = "\n".join(getattr(p, "content", "") for p in req0.user_prompt)
             check("notice text includes compact legal options", "#0" in user_txt or "#1" in user_txt, user_txt[:400])
+            system_texts.append(sys_text)
 
         # wait for the turn to finish (state -> act -> final reply)
         ok = await wait_until(lambda: any(
@@ -515,6 +520,19 @@ async def main():
             check("queued notice visible in the next turn",
                   "游戏王轮到你决策" in txt or "合法选项" in txt, txt[:240])
         model.delay = 0.0
+
+        # --- 6. prompt-cache safety: system prompt stays identical every turn,
+        #        while the dynamic game summary rides in the user prompt ---
+        all_sys = ["\n".join(getattr(p, "content", "") for p in r.system_prompt)
+                   for r in model.requests]
+        check("system prompt identical across all LLM turns (cache-safe)",
+              len(all_sys) >= 2 and len(set(all_sys)) == 1, f"n={len(all_sys)}")
+        check("every turn carries [游戏 Agent] in user prompt (not system)",
+              all(any("[游戏 Agent]" in getattr(p, "content", "") for p in r.user_prompt)
+                  and all("[游戏 Agent]" not in getattr(p, "content", "")
+                          for p in r.system_prompt)
+                  for r in model.requests),
+              f"n={len(model.requests)}")
 
         print(f"\n== {PASS} passed, {FAIL} failed ==")
         try:

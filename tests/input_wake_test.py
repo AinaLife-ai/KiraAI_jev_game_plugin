@@ -498,47 +498,49 @@ async def test_state_scope():
     plugin.notify = real_notify
 
     # hitchhike: playing session sees its own game without owner label
-    req = SimpleNamespace(system_prompt=[], tool_set=None)
+    req = SimpleNamespace(system_prompt=[], user_prompt=[], tool_set=None)
     await plugin.hitchhike(SimpleNamespace(sid=sid), req, None)
     check("origin session gets summary",
-          len(req.system_prompt) == 1 and "[游戏 Agent]" in req.system_prompt[0].content,
-          req.system_prompt)
+          len(req.user_prompt) == 1 and "[游戏 Agent]" in req.user_prompt[0].content,
+          req.user_prompt)
+    check("summary not placed in system prompt (cache-safe)",
+          len(req.system_prompt) == 0, req.system_prompt)
     check("origin summary not labeled as other session",
-          "正在玩的游戏" not in (req.system_prompt[0].content if req.system_prompt else ""),
-          req.system_prompt)
+          "正在玩的游戏" not in (req.user_prompt[0].content if req.user_prompt else ""),
+          req.user_prompt)
 
     # extra session gets summary labeled with the playing session
-    req2 = SimpleNamespace(system_prompt=[], tool_set=None)
+    req2 = SimpleNamespace(system_prompt=[], user_prompt=[], tool_set=None)
     await plugin.hitchhike(SimpleNamespace(sid="qq:gm:extra"), req2, None)
-    txt2 = req2.system_prompt[0].content if req2.system_prompt else ""
-    check("extra session gets summary", len(req2.system_prompt) == 1, req2.system_prompt)
+    txt2 = req2.user_prompt[0].content if req2.user_prompt else ""
+    check("extra session gets summary", len(req2.user_prompt) == 1, req2.user_prompt)
     check("extra summary names the playing session",
           sid in txt2 and "正在玩的游戏" in txt2, txt2[:240])
 
     # unrelated session gets nothing while origin_only is on
-    req3 = SimpleNamespace(system_prompt=[], tool_set=None)
+    req3 = SimpleNamespace(system_prompt=[], user_prompt=[], tool_set=None)
     await plugin.hitchhike(SimpleNamespace(sid="qq:gm:other"), req3, None)
-    check("unrelated session gets no summary", len(req3.system_prompt) == 0, req3.system_prompt)
+    check("unrelated session gets no summary", len(req3.user_prompt) == 0, req3.user_prompt)
 
     # game ended -> state machine disappears everywhere
     eng.set_stage("ended")
     check("ended engine is inactive", plugin._engine_active(eng) is False)
-    req4 = SimpleNamespace(system_prompt=[], tool_set=None)
+    req4 = SimpleNamespace(system_prompt=[], user_prompt=[], tool_set=None)
     await plugin.hitchhike(SimpleNamespace(sid=sid), req4, None)
-    check("ended game injects no summary in origin", len(req4.system_prompt) == 0)
-    req5 = SimpleNamespace(system_prompt=[], tool_set=None)
+    check("ended game injects no summary in origin", len(req4.user_prompt) == 0)
+    req5 = SimpleNamespace(system_prompt=[], user_prompt=[], tool_set=None)
     await plugin.hitchhike(SimpleNamespace(sid="qq:gm:extra"), req5, None)
-    check("ended game injects no summary in extra session", len(req5.system_prompt) == 0)
+    check("ended game injects no summary in extra session", len(req5.user_prompt) == 0)
 
     # origin_only off -> known sessions also get the labeled summary
     eng.set_stage("overworld")
     plugin.notify_cfg["origin_only"] = False
     await plugin.track_session(SimpleNamespace(sid="qq:gm:known", is_notice=False))
-    req6 = SimpleNamespace(system_prompt=[], tool_set=None)
+    req6 = SimpleNamespace(system_prompt=[], user_prompt=[], tool_set=None)
     await plugin.hitchhike(SimpleNamespace(sid="qq:gm:known"), req6, None)
-    txt6 = req6.system_prompt[0].content if req6.system_prompt else ""
+    txt6 = req6.user_prompt[0].content if req6.user_prompt else ""
     check("origin_only off injects summary to known session",
-          len(req6.system_prompt) == 1 and sid in txt6 and "正在玩的游戏" in txt6, txt6[:240])
+          len(req6.user_prompt) == 1 and sid in txt6 and "正在玩的游戏" in txt6, txt6[:240])
 
     # even with origin_only off, wake / ride-along stay in the playing session
     calls.clear()

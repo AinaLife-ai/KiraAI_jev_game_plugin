@@ -1595,17 +1595,19 @@ class KiraGameAgentPlugin(BasePlugin):
         if not summaries:
             return
         summary = "\n".join(summaries)
-        # NOTE: this block is persist=False, i.e. it never lands in the chat
-        # history, so it MUST be re-supplied on each request (a one-liner).
-        # Cache-friendliness comes from the framework relocating it next to
-        # the latest user message, not from skipping it (that would lose info).
-        # Append a fresh request-scoped Prompt instead of mutating the shared
-        # chat_env block (mutating it leaked state across turns and grew the
-        # prompt every request). Named chat_env so the framework relocates it
-        # next to the latest user message, keeping the system prefix cacheable.
-        req.system_prompt.append(
-            Prompt(f"[游戏 Agent] {summary}", name="chat_env", source="kira_game_agent", persist=False)
-        )
+        # The game summary changes almost every turn, so it must NOT live in
+        # the system prompt (that would break prompt-cache hits). Inject it
+        # into the *user* prompt instead — same pattern as the QQ增强2 plugin
+        # (`req.user_prompt.insert(0, Prompt(..., persist=False))`): the system
+        # prefix stays byte-stable, the dynamic block rides along with the
+        # current user message and never enters chat history.
+        prompt = Prompt(f"[游戏 Agent] {summary}", name="game_env",
+                        source="kira_game_agent", persist=False)
+        user_prompt = getattr(req, "user_prompt", None)
+        if isinstance(user_prompt, list):
+            user_prompt.insert(0, prompt)
+        else:
+            req.system_prompt.append(prompt)
 
     def _ygo_summary_line(self, eng, snap: dict) -> str:
         """One compact line of duel context for the LLM turn (cache-friendly)."""
