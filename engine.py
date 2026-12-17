@@ -708,7 +708,7 @@ class DecisionEngine:
         except Exception as e:  # noqa: BLE001
             log.warning("adapter tick failed: %s", e)
             return
-        if not snapshot:
+        if not isinstance(snapshot, dict) or not snapshot:
             return
         self.cached_snapshot = snapshot
 

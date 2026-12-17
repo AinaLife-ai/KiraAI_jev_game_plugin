@@ -928,6 +928,8 @@ class KiraGameAgentPlugin(BasePlugin):
                 "payload": {"stage": stage, "summary": summary},
                 "at": time.time(),
             })
+            if len(self._events) > 500:
+                self._events = self._events[-500:]
             asyncio.create_task(self._send_notice(sid, text))
         except Exception as e:  # noqa: BLE001
             log.warning("advisory emit task failed: %s", e)

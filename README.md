@@ -150,7 +150,7 @@ Registered 4 hooks ...
 | 游戏桥 | `enabled_games`、`tool_granularity`、`host/port`（TerraBlind/通用）、`rom`、`mgba_port`、`game_version`、`manual_prompt_interval`、`auto_reconnect`、停止关键词/白名单 |
 | 游戏王 · 网络对战 | `ygo_host/ygo_port`、`ygo_server`（默认 `s1.ygo233.com:233`）、`ygo_deck`、`ygo_password`、`ygo_timeout`；桥一键安装/启动/停止；卡组导入/列表 |
 | Laya 本地后端 | `laya_model`、`laya_subfolder`、`laya_device`、`laya_hf_mirror`、`laya_local_model_path`（需手动安装脚本，不自动下载） |
-| 播报 / 摘要注入 | `notify_enabled`、`notify_origin_only`（只发给开启游戏的会话，默认开）、`notify_sids`（额外注入的会话名单）、`notify_min_interval`、`notify_screenshot` |
+| 播报 / 摘要注入 | `notify_enabled`、`notify_origin_only`（只向开局会话注入摘要，默认开）、`notify_sids`（额外注入的会话名单）、`notify_min_interval`、`notify_screenshot` |
 
 配置页「重连当前引擎的桥/模拟器」会真正重连已运行引擎的 adapter。
 
