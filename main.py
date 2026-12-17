@@ -1585,14 +1585,17 @@ class KiraGameAgentPlugin(BasePlugin):
             )
             if not snap:
                 continue
+            owners = self.sessions.sids_for(eid)
+            is_owner = (not owners) or (sid in owners)
             try:
-                summary = self._compact_summary(eng, snap)
+                # Other sessions only get environment info (no "op=act" hints,
+                # so they neither misread it as their turn nor grab the keys).
+                summary = self._compact_summary(eng, snap, with_hint=is_owner)
             except Exception:  # noqa: BLE001
                 summary = ""
             if not summary:
                 continue
-            owners = self.sessions.sids_for(eid)
-            if owners and sid not in owners:
+            if not is_owner:
                 # Another session's game: label the owner so the LLM here does
                 # not confuse it with its own game or try to grab the keyboard.
                 summary = f"（这是会话 {', '.join(owners)} 正在玩的游戏）{summary}"
@@ -1641,8 +1644,9 @@ class KiraGameAgentPlugin(BasePlugin):
                 # RPS / first-hand decisions happen before the duel becomes active.
                 dec = g.get("decision") if isinstance(g.get("decision"), dict) else {}
                 kind = dec.get("kind") or "?"
-                bits.append(f"待决策[{kind}] {len(opts)}个合法选项（game_ygo_duel op=act option=编号）")
-            else:
+                hint = "（game_ygo_duel op=act option=编号）" if with_hint else ""
+                bits.append(f"待决策[{kind}] {len(opts)}个合法选项{hint}")
+            elif with_hint:
                 bits.append("尚未进入对局（流程：game_ygo ready→房主 start；对局操作 game_ygo_duel）")
             return " ".join(bits)
         parts = [f"游戏=游戏王 阶段={stage}"]

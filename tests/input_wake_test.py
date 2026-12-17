@@ -516,6 +516,7 @@ async def test_state_scope():
     check("extra session gets summary", len(req2.user_prompt) == 1, req2.user_prompt)
     check("extra summary names the playing session",
           sid in txt2 and "正在玩的游戏" in txt2, txt2[:240])
+    check("extra summary has no action hints", "op=act option=编号" not in txt2, txt2[:240])
 
     # unrelated session gets nothing while origin_only is on
     req3 = SimpleNamespace(system_prompt=[], user_prompt=[], tool_set=None)
