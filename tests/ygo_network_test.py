@@ -270,13 +270,17 @@ async def main() -> int:
         adapter().get_state = counting
         from core.prompt_manager import Prompt
         shared = Prompt("ENV", name="chat_env", source="system")
-        req = SimpleNamespace(system_prompt=[shared], tool_set=None)
+        req = SimpleNamespace(system_prompt=[shared], user_prompt=[], tool_set=None)
         await plugin.hitchhike(event, req, None)
         check("hitchhike makes no HTTP call", calls["n"] == 0, str(calls["n"]))
         check("shared prompt not mutated", shared.content == "ENV", shared.content[:80])
-        added = [p for p in req.system_prompt if p is not shared]
-        check("game context appended", len(added) == 1 and added[0].persist is False)
-        check("context mentions duel tools", added and "game_ygo_duel" in added[0].content, added[0].content[:160] if added else "")
+        check("system prompt untouched (cache-safe)", req.system_prompt == [shared], req.system_prompt)
+        added = list(req.user_prompt)
+        check("game context injected into user prompt",
+              len(added) == 1 and added[0].persist is False, added)
+        check("context mentions duel tools",
+              bool(added) and "game_ygo_duel" in added[0].content,
+              added[0].content[:160] if added else "")
         adapter().get_state = original
 
         # ---- 11. generic tools still work without a backend ---------------

@@ -701,7 +701,7 @@ class KiraGameAgentPlugin(BasePlugin):
             summary = ""
             if eng is not None and snap:
                 try:
-                    summary = self._compact_summary(eng, snap)
+                    summary = self._compact_summary(eng, snap, with_hint=(game != "ygo_engine"))
                 except Exception:  # noqa: BLE001
                     summary = ""
             if game == "ygo_engine":
@@ -717,11 +717,14 @@ class KiraGameAgentPlugin(BasePlugin):
                             opt_text = "\n合法选项：" + "；".join(lines) + more
                     except Exception:  # noqa: BLE001
                         opt_text = ""
-                return (f"🎮 游戏王轮到你决策：{payload.get('reason', '轮到你')}，"
-                        f"当前 {payload.get('options', '?')} 个合法选项。{summary}{opt_text}\n"
-                        "可直接 op=act option=编号 执行；同一回合可连续 op=act，或 op=chain options=编号1,编号2 连打"
-                        "（op=act 返回新状态+新选项，不必等下一次提醒）。"
-                        "完整详情用 op=state（可加 screenshot=true 发当前画面）。")
+                if summary:
+                    head = f"🎮 游戏王轮到你决策：{payload.get('reason', '轮到你')}。{summary}{opt_text}\n"
+                else:
+                    head = (f"🎮 游戏王轮到你决策：{payload.get('reason', '轮到你')}，"
+                            f"当前 {payload.get('options', '?')} 个合法选项。{opt_text}\n")
+                return (head +
+                        "可直接 op=act option=编号；同一回合可连续 op=act，或 op=chain options=编号1,编号2 连打"
+                        "（返回新状态+新选项，不必等下一次提醒）。详情 op=state（可加 screenshot=true 发当前画面）。")
             label = "宝可梦 绿宝石" if game == "mgba_http" else (
                 "宝可梦" if game == "pokemon_pyboy" else (game or "游戏"))
             return (f"🎮 {label} 需要你的操作。{summary}\n"
@@ -1609,7 +1612,7 @@ class KiraGameAgentPlugin(BasePlugin):
         else:
             req.system_prompt.append(prompt)
 
-    def _ygo_summary_line(self, eng, snap: dict) -> str:
+    def _ygo_summary_line(self, eng, snap: dict, with_hint: bool = True) -> str:
         """One compact line of duel context for the LLM turn (cache-friendly)."""
         from .ygo_ops import PHASE_ZH, game_of, options_map
         g = game_of(snap)
@@ -1654,12 +1657,13 @@ class KiraGameAgentPlugin(BasePlugin):
         recent = eng.recent_decisions[-1:] if eng is not None else []
         if recent:
             parts.append(f"最近动作={recent[-1].get('action') or recent[-1].get('option') or '?'}")
-        parts.append("详情 game_ygo_duel op=state，操作 op=act option=编号")
+        if with_hint:
+            parts.append("详情 game_ygo_duel op=state，操作 op=act option=编号")
         return " ".join(parts)
 
-    def _compact_summary(self, eng, snap: dict) -> str:
+    def _compact_summary(self, eng, snap: dict, with_hint: bool = True) -> str:
         if eng.game == "ygo_engine":
-            return self._ygo_summary_line(eng, snap)
+            return self._ygo_summary_line(eng, snap, with_hint)
         parts = [f"游戏={eng.game} 阶段={eng.stage()}"]
         player = snap.get("player")
         if isinstance(player, dict):

@@ -315,9 +315,9 @@
     <label>征询文案模板（{stage}/{summary} 占位）</label>
     <textarea id="ask_templates" style="min-height:70px"></textarea>
     <label class="row" style="align-items:center"><input type="checkbox" id="notify_enabled" style="width:auto"> 主动播报游戏事件</label>
-    <label class="row" style="align-items:center"><input type="checkbox" id="notify_origin_only" style="width:auto"> 只发给开启游戏的会话（状态摘要 + 播报 + 搭车图）</label>
+    <label class="row" style="align-items:center"><input type="checkbox" id="notify_origin_only" style="width:auto"> 只向开局会话注入状态摘要（关=所有已知会话）</label>
     <label class="row" style="align-items:center"><input type="checkbox" id="notify_screenshot" style="width:auto"> 播报时附带游戏截图（GBA 截图 / 游戏王棋盘）</label>
-    <label>额外注入的会话名单（每行一个 sid，如 qq:gm:12345；没开局也会注入摘要并收播报/搭车图）</label>
+    <label>额外注入的会话名单（每行一个 sid，如 qq:gm:12345；这些会话也能看到状态摘要，但不会收到唤醒通知/搭车截图）</label>
     <textarea id="notify_sids" style="min-height:60px"></textarea>
     <div class="row">
       <div style="flex:1"><label>最短播报间隔 (s)</label><input type="number" id="notify_min_interval" step="5" min="1"></div>
