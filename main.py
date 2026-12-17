@@ -89,6 +89,9 @@ class KiraGameAgentPlugin(BasePlugin):
         self._game_tool_cache: dict[str, list] = {}
         self._engine_adapter_sigs: dict[str, str] = {}
         self._events: list[dict] = []
+        # Recent chat sessions seen by the plugin (bounded). Used only when
+        # "只发给开启游戏的会话" is turned off (broadcast to every known session).
+        self._known_sids: dict[str, float] = {}
         self._preset_task = None
         self._preset_lock = None
         # WebUI live board render cache: {"sig": str, "png": bytes}
@@ -171,7 +174,11 @@ class KiraGameAgentPlugin(BasePlugin):
         }
         self.notify_cfg = {
             "enabled": bool(n.get("notify_enabled", True)),
-            "extra_sids": n.get("notify_sids", []) or [],
+            # True (default): state summary / notices / ride-along pictures go
+            # only to the session(s) that started the game (+ extra list).
+            # False: inject/broadcast to every session the plugin has seen.
+            "origin_only": bool(n.get("notify_origin_only", True)),
+            "extra_sids": [str(x).strip() for x in (n.get("notify_sids", []) or []) if str(x).strip()],
             "min_interval": num(n.get("notify_min_interval"), 30.0),
             "notify_screenshot": bool(n.get("notify_screenshot", False)),
         }
@@ -400,7 +407,9 @@ class KiraGameAgentPlugin(BasePlugin):
                 )
         if self.notify:
             self.notify.min_interval = self.notify_cfg["min_interval"]
-            self.notify.extra_sids = list(self.notify_cfg["extra_sids"])
+            # Wake notices + ride-along pictures only ever go to the playing
+            # session; the extra list is for summary injection (hitchhike) only.
+            self.notify.extra_sids = []
         merged = dict(self.jev_cfg)
         merged["game_instructions"] = self.playbook_cfg["game_instructions"]
         merged["manual_prompt_interval"] = self.bridge_cfg["manual_prompt_interval"]
@@ -496,7 +505,7 @@ class KiraGameAgentPlugin(BasePlugin):
             send=self._send_notice,          # wake channel: notice -> main LLM
             chat_send=self._send_chat,       # chat channel: direct to user (no LLM wake)
             min_interval=self.notify_cfg["min_interval"],
-            extra_sids=self.notify_cfg["extra_sids"],
+            extra_sids=[],                   # wake/ride-along: playing session only
             default_session=True,
         )
         self.notify.start()
@@ -586,6 +595,61 @@ class KiraGameAgentPlugin(BasePlugin):
             return self.engines.get(_engine_id(sid, game))
         eid = self.sessions.default_engine(sid)
         return self.engines.get(eid) if eid else None
+
+    @staticmethod
+    def _engine_active(eng) -> bool:
+        """True while a game is actually in progress (not idle / ended / stopped).
+
+        When no game is active the whole game-state machine disappears: no
+        summary injection anywhere, no wake notices, no ride-along pictures.
+        """
+        if eng is None:
+            return False
+        try:
+            stage = str(eng.stage() or "").strip().lower()
+        except Exception:  # noqa: BLE001
+            return False
+        return stage not in ("", "idle", "ended", "stopped")
+
+    def _summary_sessions(self, eid: str) -> list[str]:
+        """Sessions that get this engine's state *summary* injected (env info).
+
+        The switch (default on) keeps the summary in the playing session only;
+        the extra list adds other sessions that should also be able to 'see'
+        the game context. Wake notices and ride-along pictures are NOT routed
+        by this list — they always stay in the playing session.
+        """
+        targets: list[str] = []
+        if self.notify_cfg.get("origin_only", True):
+            targets.extend(self.sessions.sids_for(eid))
+        else:
+            targets.extend(self._known_sids.keys())
+            targets.extend(self.sessions.sids_for(eid))
+        for sid in self.notify_cfg.get("extra_sids", []) or []:
+            if sid not in targets:
+                targets.append(sid)
+        out: list[str] = []
+        for sid in targets:
+            if sid and sid not in out:
+                out.append(sid)
+        return out
+
+    def _engines_for_summary(self, sid: str) -> list[tuple[str, DecisionEngine]]:
+        """Active engines whose summary should be injected into this session."""
+        out: list[tuple[str, DecisionEngine]] = []
+        seen: set[str] = set()
+        for eid in self.sessions.engines_for(sid):
+            eng = self.engines.get(eid)
+            if eng is not None and eid not in seen and self._engine_active(eng):
+                out.append((eid, eng))
+                seen.add(eid)
+        for eid, eng in self.engines.items():
+            if eid in seen or not self._engine_active(eng):
+                continue
+            if sid in self._summary_sessions(eid):
+                out.append((eid, eng))
+                seen.add(eid)
+        return out
 
     async def _stop_engine(self, eid: str) -> None:
         eng = self.engines.pop(eid, None)
@@ -1441,6 +1505,27 @@ class KiraGameAgentPlugin(BasePlugin):
             # otherwise the keyword may be ordinary conversation.
             event.discard()
 
+    @on.im_message(priority=Priority.LOW)
+    async def track_session(self, event, *_):
+        """Remember recent chat sessions (bounded).
+
+        Only used when "只发给开启游戏的会话" is off: the state summary is then
+        injected into every known session. Wake notices / ride-along pictures
+        never use this list.
+        """
+        try:
+            if getattr(event, "is_notice", False):
+                return
+            sid = getattr(event, "sid", "")
+            if not sid:
+                return
+            self._known_sids.pop(sid, None)
+            self._known_sids[sid] = time.time()
+            while len(self._known_sids) > 200:
+                self._known_sids.pop(next(iter(self._known_sids)))
+        except Exception:  # noqa: BLE001
+            pass
+
     # ---- hitchhiking + per-game tool injection ---------------------------
 
     @on.llm_request()
@@ -1480,23 +1565,36 @@ class KiraGameAgentPlugin(BasePlugin):
                 "game_pause", "game_resume", "game_stop",
             }
             tool_set.remove(*fine_tools)
-        # 2. hitchhike summary
+        # 2. hitchhike summary (env info only — never wake/screenshot here)
         if not sid:
             return
-        eng = self._default_engine(sid)
-        if eng is None or eng.adapter is None:
+        summaries: list[str] = []
+        for eid, eng in self._engines_for_summary(sid):
+            if eng.adapter is None:
+                continue
+            # Cache only: a bridge HTTP call here would stall every user turn.
+            snap = (
+                getattr(eng, "cached_snapshot", None)
+                or getattr(eng.adapter, "cached_snapshot", None)
+                or {}
+            )
+            if not snap:
+                continue
+            try:
+                summary = self._compact_summary(eng, snap)
+            except Exception:  # noqa: BLE001
+                summary = ""
+            if not summary:
+                continue
+            owners = self.sessions.sids_for(eid)
+            if owners and sid not in owners:
+                # Another session's game: label the owner so the LLM here does
+                # not confuse it with its own game or try to grab the keyboard.
+                summary = f"（这是会话 {', '.join(owners)} 正在玩的游戏）{summary}"
+            summaries.append(summary)
+        if not summaries:
             return
-        # Cache only: a bridge HTTP call here would stall every user turn.
-        snap = (
-            getattr(eng, "cached_snapshot", None)
-            or getattr(eng.adapter, "cached_snapshot", None)
-            or {}
-        )
-        if not snap:
-            return
-        summary = self._compact_summary(eng, snap)
-        if not summary:
-            return
+        summary = "\n".join(summaries)
         # NOTE: this block is persist=False, i.e. it never lands in the chat
         # history, so it MUST be re-supplied on each request (a one-liner).
         # Cache-friendliness comes from the framework relocating it next to

@@ -397,11 +397,17 @@
                 "default": true,
                 "hint": "关键事件(轮到操作/目标完成/卡死/危险/房间变化)主动提醒主 LLM；开启附带截图时画面会直接发到聊天"
             },
+            "notify_origin_only": {
+                "type": "switch",
+                "name": "只发给开启游戏的会话",
+                "default": true,
+                "hint": "开=游戏状态摘要、播报和搭车截图只发给开启该游戏的会话（+下方额外名单）；关=所有已知会话都注入摘要并接收播报"
+            },
             "notify_sids": {
                 "type": "list",
-                "name": "播报会话",
+                "name": "额外注入的会话名单",
                 "default": [],
-                "hint": "格式 qq:gm:群号 / telegram:uid:用户id 等；留空不播报"
+                "hint": "这些会话即使没开启游戏，也会收到状态摘要注入、播报和搭车图（格式 qq:gm:群号 / telegram:uid:用户id）；留空=只有开局会话"
             },
             "notify_min_interval": {
                 "type": "float",

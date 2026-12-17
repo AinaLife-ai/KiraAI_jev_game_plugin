@@ -546,6 +546,9 @@ class DecisionEngine:
         """
         now = time.monotonic()
         if self.game == "ygo_engine":
+            # No room / duel ended: the wake state machine is off.
+            if self.stage() in ("ended", "idle"):
+                return
             g = (snapshot.get("game") if isinstance(snapshot, dict) and isinstance(snapshot.get("game"), dict) else {})
             opts = options_map(g)
             # Note: RPS / first-hand decisions happen *before* the duel is
@@ -573,6 +576,9 @@ class DecisionEngine:
             return
         interval = self.manual_prompt_interval
         if interval <= 0 or not snapshot:
+            return
+        # Game over / stopped: the wake state machine disappears.
+        if self.stage() in ("ended", "stopped"):
             return
         fingerprint = self._input_fingerprint(snapshot)
         if not fingerprint:
@@ -616,9 +622,9 @@ class DecisionEngine:
         # Room lifecycle (waiting for players/ready/start) must stay snappy:
         # opponent joins and duel starts are exactly the events we report.
         stage = str((self.cached_snapshot or {}).get("stage") or "")
-        if stage in ("joining", "confirming_opponent", "readying", "dueling", "ended"):
+        if stage in ("joining", "confirming_opponent", "readying", "dueling"):
             return base
-        # Only a genuinely idle engine (no room at all) polls slowly.
+        # Idle engine or a finished duel: nothing to drive -> poll slowly.
         return max(base, 3.0)
 
     def _check_room_events(self, snapshot: dict) -> None:
@@ -641,6 +647,11 @@ class DecisionEngine:
             return
         old = self._room_fingerprint
         self._room_fingerprint = fingerprint
+        ended_now = (not active and old[2])
+        if not ended_now and self.stage() in ("ended", "idle"):
+            # Duel over / no room: the state machine goes completely silent
+            # after the one-shot "duel ended" notice.
+            return
         if active and not old[2]:
             text = "🎮 对局开始！用 game_ygo_duel op=state 看局面，op=act option=编号 操作。"
         elif not active and old[2]:

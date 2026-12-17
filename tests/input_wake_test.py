@@ -310,7 +310,8 @@ def test_wake_state_machine():
         yevents = []
         yeng = DecisionEngine(FakeAdapter(), None, DecisionGate(),
                               auto_decision=False, game="ygo_engine",
-                              on_event=lambda k, p: yevents.append((k, p)))
+                              on_event=lambda k, p: yevents.append((k, p)) if k == "need_input" else None)
+        yeng.set_stage("dueling")
         ft2 = FakeTime(2000.0)
         engine_mod.time = ft2
         y0 = ygo_snapshot()
@@ -337,6 +338,7 @@ def test_wake_state_machine():
         check("ygo empty options never wake", len(yevents) == 3)
         # RPS / first-hand decisions happen before the duel is active
         # (is_duel_active == False, stage == readying) -> must still wake.
+        yeng.set_stage("readying")
         rps = {"game": {
             "is_duel_active": False, "has_duel": False,
             "decision": {"kind": "rps", "min": 1, "max": 1},
@@ -451,10 +453,115 @@ async def test_tools_and_notice():
     await plugin.terminate()
 
 
+async def test_state_scope():
+    print("== state summary scope / origin-only / extra injection list ==")
+    cfg = {
+        "section_jev": {"backend": "jev", "api_key": "", "decision_hz": 5.0},
+        "section_bridge": {"enabled_games": ["mgba_http"], "tool_granularity": "merged"},
+        "section_ygo": {},
+        "section_notify": {"notify_enabled": True, "notify_screenshot": True,
+                           "notify_min_interval": 0.0, "notify_sids": ["qq:gm:extra"]},
+    }
+    plugin = KiraGameAgentPlugin(FakeCtx(), cfg)
+    await plugin.initialize()
+    sid = "qq:gm:origin"
+    eid = f"{sid}::mgba_http"
+    snap = pokemon_snapshot()
+    eng = DecisionEngine(FakeAdapter([snap] * 10), None, DecisionGate(),
+                         auto_decision=False, game="mgba_http", sid=sid)
+    eng.set_stage("overworld")
+    eng.cached_snapshot = snap
+    plugin.engines[eid] = eng
+    plugin.sessions.bind(sid, eid)
+
+    check("origin_only default on", plugin.notify_cfg["origin_only"] is True)
+    check("summary audience = origin + extra",
+          plugin._summary_sessions(eid) == [sid, "qq:gm:extra"], plugin._summary_sessions(eid))
+
+    calls = []
+
+    class FakeNotify:
+        def enqueue(self, eid, kind, text, bound, dedupe_key="", image=None, channel="wake"):
+            calls.append({"eid": eid, "kind": kind, "text": text,
+                          "bound": list(bound), "channel": channel})
+
+    real_notify = plugin.notify
+    plugin.notify = FakeNotify()
+    plugin._on_engine_event(eid, "need_input", {
+        "options": 1, "reason": "轮到你操作", "fingerprint": "fp1", "game": "mgba_http"})
+    check("wake notice only to origin session",
+          bool(calls) and calls[0]["bound"] == [sid], calls)
+    check("ride-along screenshot only to origin session",
+          any(c["channel"] == "chat" and c["bound"] == [sid] for c in calls), calls)
+    check("extra list never gets wake/ride-along",
+          all("qq:gm:extra" not in c["bound"] for c in calls), calls)
+    plugin.notify = real_notify
+
+    # hitchhike: playing session sees its own game without owner label
+    req = SimpleNamespace(system_prompt=[], tool_set=None)
+    await plugin.hitchhike(SimpleNamespace(sid=sid), req, None)
+    check("origin session gets summary",
+          len(req.system_prompt) == 1 and "[游戏 Agent]" in req.system_prompt[0].content,
+          req.system_prompt)
+    check("origin summary not labeled as other session",
+          "正在玩的游戏" not in (req.system_prompt[0].content if req.system_prompt else ""),
+          req.system_prompt)
+
+    # extra session gets summary labeled with the playing session
+    req2 = SimpleNamespace(system_prompt=[], tool_set=None)
+    await plugin.hitchhike(SimpleNamespace(sid="qq:gm:extra"), req2, None)
+    txt2 = req2.system_prompt[0].content if req2.system_prompt else ""
+    check("extra session gets summary", len(req2.system_prompt) == 1, req2.system_prompt)
+    check("extra summary names the playing session",
+          sid in txt2 and "正在玩的游戏" in txt2, txt2[:240])
+
+    # unrelated session gets nothing while origin_only is on
+    req3 = SimpleNamespace(system_prompt=[], tool_set=None)
+    await plugin.hitchhike(SimpleNamespace(sid="qq:gm:other"), req3, None)
+    check("unrelated session gets no summary", len(req3.system_prompt) == 0, req3.system_prompt)
+
+    # game ended -> state machine disappears everywhere
+    eng.set_stage("ended")
+    check("ended engine is inactive", plugin._engine_active(eng) is False)
+    req4 = SimpleNamespace(system_prompt=[], tool_set=None)
+    await plugin.hitchhike(SimpleNamespace(sid=sid), req4, None)
+    check("ended game injects no summary in origin", len(req4.system_prompt) == 0)
+    req5 = SimpleNamespace(system_prompt=[], tool_set=None)
+    await plugin.hitchhike(SimpleNamespace(sid="qq:gm:extra"), req5, None)
+    check("ended game injects no summary in extra session", len(req5.system_prompt) == 0)
+
+    # origin_only off -> known sessions also get the labeled summary
+    eng.set_stage("overworld")
+    plugin.notify_cfg["origin_only"] = False
+    await plugin.track_session(SimpleNamespace(sid="qq:gm:known", is_notice=False))
+    req6 = SimpleNamespace(system_prompt=[], tool_set=None)
+    await plugin.hitchhike(SimpleNamespace(sid="qq:gm:known"), req6, None)
+    txt6 = req6.system_prompt[0].content if req6.system_prompt else ""
+    check("origin_only off injects summary to known session",
+          len(req6.system_prompt) == 1 and sid in txt6 and "正在玩的游戏" in txt6, txt6[:240])
+
+    # even with origin_only off, wake / ride-along stay in the playing session
+    calls.clear()
+    plugin.notify = FakeNotify()
+    plugin._on_engine_event(eid, "need_input", {
+        "options": 1, "reason": "轮到你操作", "fingerprint": "fp2", "game": "mgba_http"})
+    check("wake still origin-only when origin_only off",
+          bool(calls) and all(c["bound"] == [sid] for c in calls), calls)
+    plugin.notify = real_notify
+
+    # notice events do not pollute the known-session list
+    await plugin.track_session(SimpleNamespace(sid="qq:gm:notice", is_notice=True))
+    check("notice events not tracked as sessions",
+          "qq:gm:notice" not in plugin._known_sids, plugin._known_sids)
+
+    await plugin.terminate()
+
+
 def main():
     test_fingerprints()
     test_wake_state_machine()
     asyncio.run(test_tools_and_notice())
+    asyncio.run(test_state_scope())
     print(f"\n== {PASS} passed, {FAIL} failed ==")
     return 1 if FAIL else 0
 
